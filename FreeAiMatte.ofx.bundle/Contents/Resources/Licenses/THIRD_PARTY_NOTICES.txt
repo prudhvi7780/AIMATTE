@@ -14,6 +14,15 @@ Meta Segment Anything Model 3 (SAM 3)  - downloaded by the server
   https://huggingface.co/facebook/sam3
   https://github.com/facebookresearch/sam3/blob/main/LICENSE
 
+Meta SAM 3.1 tracker (default Tracker Model)  - installed and downloaded by SETUP
+  SAM License, Copyright (c) Meta Platforms, Inc. and affiliates.
+  Code: the "sam3" Python package, https://github.com/facebookresearch/sam3
+        (commit 31cb7e624e4fe95301b1be1d4e809111593d2e45)
+  Weights: sam3.1_multiplex.safetensors from the ungated mirror
+        https://huggingface.co/AEmotionStudio/sam3.1  (LICENSE file in that repository)
+  AI MATTE patches nothing on disk; at run time it swaps three Linux-only (triton) helpers
+  for OpenCV / CPU versions so the code runs on Windows.
+
 ViTMatte  - downloaded by the server
   MIT License, Copyright (c) 2023 hustvl
   https://github.com/hustvl/ViTMatte
@@ -27,7 +36,8 @@ Grounding DINO  - downloaded by the server (used when SAM 3 is not available)
   Apache License 2.0, Copyright (c) IDEA Research
   https://huggingface.co/IDEA-Research/grounding-dino-base
 
-SAM 2.1  - downloaded by the server (masks and tracking when SAM 3 is not available)
+SAM 2.1  - downloaded by the server (masks when SAM 3 is not available; tracking when
+  Tracker Model = SAM 2.1 or SAM 3.1 cannot run)
   Apache License 2.0, Copyright (c) Meta Platforms, Inc. and affiliates.
   https://huggingface.co/facebook/sam2.1-hiera-large
 

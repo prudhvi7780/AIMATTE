@@ -9,10 +9,10 @@ title AI MATTE setup
 echo.
 echo  ===============================================================
 echo   AI MATTE setup
-echo   First time: about 8 GB download, 10-30 minutes. Keep this
+echo   First time: about 11 GB download, 15-40 minutes. Keep this
 echo   window open. Click "Yes" when Windows asks for permission.
 echo  ===============================================================
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup_server.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\setup_server.ps1" %*
 if errorlevel 1 goto failed
 echo.
 echo [Plugin] Installing the AI MATTE plugin (click Yes when Windows asks)...

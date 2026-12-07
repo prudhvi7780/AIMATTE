@@ -4,7 +4,7 @@
 Draw a box around a person or object and AI MATTE makes a soft-edged matte with hair
 detail, tracked through the whole shot. Everything runs locally on your NVIDIA GPU.
 
-Created by **PRUDHVI** · Version **2.0.0** · [Changelog](CHANGELOG.md)
+Created by **PRUDHVI** · Version **2.1.0** · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -38,7 +38,9 @@ Created by **PRUDHVI** · Version **2.0.0** · [Changelog](CHANGELOG.md)
 
 **About VRAM:** the AI itself needs about **4 GB** of graphics memory (measured on a 4K
 plate). It limits itself to **6 GB** (or card memory minus 2 GB on smaller cards), so the
-rest stays free for Nuke or Resolve. Cards with 4 GB or less are not supported; GTX 10
+rest stays free for Nuke or Resolve. Tracking uses **SAM 3.1** on RTX 30 series or newer
+cards with 8 GB or more (about 4.6 GB in use), and **SAM 2.1** on 6 GB cards and RTX 20 /
+GTX 16 (about 3.7 GB); the server picks by itself. Cards with 4 GB or less are not supported; GTX 10
 series and older, AMD, Intel and Mac are not supported. Developed and tested on an
 **RTX 4090 (24 GB)**. Full details: [docs/INSTALL.md, section 2](docs/INSTALL.md#2-system-requirements).
 
@@ -48,7 +50,7 @@ series and older, AMD, Intel and Mac are not supported. Developed and tested on 
 2. Click the green **Code** button > **Download ZIP** (or get the zip from
    [Releases](https://github.com/prudhvi7780/AIMATTE/releases)) and extract it, for example to `C:\AIMATTE`.
 3. Double-click **`SETUP.bat`**. It does everything by itself: installs Python if it is
-   missing, the AI libraries and models (about 8 GB, 10-30 minutes the first time) and the
+   missing, the AI libraries and models (about 11 GB, 15-40 minutes the first time) and the
    plugin. Click **Yes** when Windows asks for permission.
 4. Open Nuke (Tab > **AI MATTE**) or Resolve (Effects > OpenFX > **AI** > **AI MATTE**).
 
@@ -88,7 +90,8 @@ in the AI cannot crash them.
 | AI model | Job | License |
 |---|---|---|
 | [Grounding DINO](https://huggingface.co/IDEA-Research/grounding-dino-base) | Finds objects from text | Apache 2.0 |
-| [SAM 2.1](https://huggingface.co/facebook/sam2.1-hiera-large) | Masks from boxes/points, tracking | Apache 2.0 |
+| [SAM 3.1](https://github.com/facebookresearch/sam3) ([weights](https://huggingface.co/AEmotionStudio/sam3.1)) | Tracking (default); finds objects again after they were hidden | Meta SAM License |
+| [SAM 2.1](https://huggingface.co/facebook/sam2.1-hiera-large) | Masks from boxes/points; tracking on older or 6 GB GPUs | Apache 2.0 |
 | [ViTMatte](https://github.com/hustvl/ViTMatte) (Hair / Classic) | Soft edges and hair | MIT code; weights trained on non-commercial datasets |
 | [SAM 3](https://huggingface.co/facebook/sam3) (optional) | Newer masks and tracking, used if you have access | Meta SAM License (gated) |
 
@@ -104,8 +107,8 @@ in the AI cannot crash them.
 
 ## Status
 
-Version 2.0.0 is tested in **Nuke 15.2** and **Nuke 17.1** on Windows 10 with an
-**RTX 4090**. Not tested yet: DaVinci Resolve, other GPUs, SAM 3. Reports are welcome:
+Version 2.1.0 (SAM 3.1 tracking) is tested in **Nuke 15.2** and **Nuke 17.1** on
+Windows 10 with an **RTX 4090**. Not tested yet: DaVinci Resolve, other GPUs, SAM 3. Reports are welcome:
 open an issue with your GPU, host version and the log files from
 `%USERPROFILE%\FreeAiMatte\logs` (never attach client footage, passwords or tokens).
 

@@ -18,6 +18,7 @@ import logging.handlers
 import socket
 import socketserver
 import struct
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -27,6 +28,9 @@ import cv2
 import numpy as np
 import torch
 from PIL import Image
+
+# The server runs with "python -I" (isolated), which leaves its own folder off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 MAGIC = b"FAM1"
 STATUS_NEED = 3      # track: send the frame named in msg {"need": n} first
@@ -44,6 +48,7 @@ class TrackGroup:
         self.count = {1: 0, -1: 0}            # next tracker frame index per stream
         self.tid: dict[int, object] = {}      # tracker object index -> our object id
         self.crop: dict[int, list] = {}       # last crop per direction, full-res [x0, y0, x1, y1]
+        self.kind = "sam2"                    # tracker model: "sam2" (SAM 2.1) or "sam31" (SAM 3.1)
 
 
 class TrackSession:
@@ -56,6 +61,12 @@ class TrackSession:
         self.last = {1: init, -1: init}
         self.warm = None                     # frame whose finished matte edge stabilization asked for
         self.corr: dict = {}                 # frame -> {object id: box (working-size px)}: correction keys
+
+
+# GPU memory the AI may use (set in main); SAM 3.1 + the edge refiner did not fit in 4 GB on the
+# hair test, so cards below 8 GB (limit 4 GB) track with SAM 2.1.
+GPU_LIMIT_GB = None
+SAM31_MIN_GB = 5.0
 
 
 class Models:
@@ -83,6 +94,8 @@ class Models:
         self._dino = self._dino_proc = None
         self._sam2 = self._sam2_proc = None
         self._vid = self._vid_proc = None
+        self._v31 = None
+        self._v31_error = None
         self._tracks: OrderedDict[str, TrackSession] = OrderedDict()
         self._sam3_ok: bool | None = None
         self._sam3_failed_at = 0.0
@@ -164,6 +177,31 @@ class Models:
             self._vid = Sam2VideoModel.from_pretrained(self.sam2_id).to(self.device).eval()
             log.info("SAM 2.1 video tracker ready in %.1fs", time.time() - t)
         return self._vid, self._vid_proc
+
+    def video31(self):
+        """SAM 3.1 video tracker (Meta's sam3 package), or None if it is not installed / failed to load."""
+        if self._v31 is None and self._v31_error is None:
+            try:
+                import sam31_tracker
+                if self.amp is None:
+                    raise RuntimeError("SAM 3.1 needs a GPU with bfloat16 (RTX 30 series or newer)")
+                if GPU_LIMIT_GB is not None and GPU_LIMIT_GB < SAM31_MIN_GB:
+                    raise RuntimeError("SAM 3.1 needs an AI memory limit of %.0f GB or more (an 8 GB card or larger); "
+                                       "this one is %.1f GB" % (SAM31_MIN_GB, GPU_LIMIT_GB))
+                t = time.time()
+                log.info("Loading SAM 3.1 video tracker from %s ...", sam31_tracker.REPO)
+                self._v31 = sam31_tracker.load(self.device)
+                log.info("SAM 3.1 video tracker ready in %.1fs", time.time() - t)
+            except Exception as e:
+                self._v31_error = "%s: %s" % (type(e).__name__, (str(e).strip().splitlines() or [""])[0][:200])
+                log.warning("SAM 3.1 unavailable (%s). Tracking with SAM 2.1 instead.", self._v31_error)
+        return self._v31
+
+    def tracker_kind(self, p) -> str:
+        """The tracker: always SAM 3.1 (re-finds objects after they are fully hidden). SAM 2.1 only as the
+        backup where SAM 3.1 cannot run: no bfloat16 (RTX 20 / GTX 16), AI memory limit under 5 GB
+        (6 GB cards), or no SAM 3.1 download. Whatever "tracker" an older node sends is ignored."""
+        return "sam31" if self.video31() is not None else "sam2"
 
     def use_sam3(self) -> bool:
         """True if SAM 3 is usable; otherwise the backup (Grounding DINO + SAM 2.1) is used."""
@@ -646,6 +684,12 @@ class Models:
         """
         small, small_planes, s = self._prep(img, p, planes)
         h = hashlib.sha1(small.tobytes()).hexdigest()
+        p = dict(p)
+        with self.lock:
+            kind = self.tracker_kind(p)
+        p["tracker"] = kind
+        if kind != "sam2":
+            p["session"] = "%s|%s" % (p.get("session"), kind)
         return self._locked(is_cancelled, lambda: self._track_locked(img, small, small_planes, s, h, p),
                             keep=str(p.get("session")))
 
@@ -745,7 +789,9 @@ class Models:
         for gi, g in enumerate(sess.groups):
             if g.streams.get(d) is None:
                 continue
-            for idx in range(k, g.count[d]):
+            if g.kind == "sam31":
+                g.streams[d].forget_from(k)
+            for idx in range(k, g.count[d]) if g.kind == "sam2" else ():
                 self._forget(g.streams[d], idx)
             g.count[d] = min(g.count[d], k)
             if prev_crops.get(gi):
@@ -895,7 +941,7 @@ class Models:
         by0 = min(b[1] for b in boxes) / s
         bx1 = max(b[2] for b in boxes) / s
         by1 = max(b[3] for b in boxes) / s
-        pad = max(bx1 - bx0, by1 - by0) * float(p.get("crop_pad", 20)) / 100.0 + float(p.get("edge_pad", 20)) / s
+        pad = max(bx1 - bx0, by1 - by0) * float(p.get("crop_pad", 50)) / 100.0 + float(p.get("edge_pad", 20)) / s
         x0, y0, x1, y1 = bx0 - pad, by0 - pad, bx1 + pad, by1 + pad
         cw, ch = x1 - x0, y1 - y0
         lim = max(1.0, float(p.get("crop_aspect", 1.5)))
@@ -1002,15 +1048,35 @@ class Models:
             groups = self._cluster(seeds, sess.frames[init]["boxes"], s, W, H, p)
         else:
             groups = [list(seeds)] if seeds else []
+        kind = p.get("tracker", "sam2")
         if groups:
-            model, proc = self.video()
+            if kind == "sam31":
+                import sam31_tracker
+                v31 = self.video31()
+            else:
+                model, proc = self.video()
             boxes = sess.frames[init]["boxes"]
             for ids in groups:
                 g = TrackGroup(ids)
+                g.kind = kind
                 crop = self._crop([boxes[str(i)] for i in ids if boxes.get(str(i))], s, W, H, p, None)
-                pil = Image.fromarray(np.ascontiguousarray(img[crop[1]:crop[3], crop[0]:crop[2]]))
+                rgb = np.ascontiguousarray(img[crop[1]:crop[3], crop[0]:crop[2]])
+                pil = Image.fromarray(rgb)
                 g.tid = {n: oid for n, oid in enumerate(ids)}
-                for d in (1, -1):
+                for d in (1, -1) if kind == "sam31" else ():
+                    # SAM 3.1 is seeded with each object's box (it tracks from a box better than from a mask).
+                    seed_boxes = {}
+                    for n, oid in g.tid.items():
+                        ys, xs = np.nonzero(self._to_crop(seeds[oid], crop, s))
+                        if len(xs):
+                            seed_boxes[n] = [float(xs.min()), float(ys.min()), float(xs.max() + 1), float(ys.max() + 1)]
+                    with torch.inference_mode(), self._autocast():
+                        st = sam31_tracker.Stream(v31)
+                        st.seed(rgb, seed_boxes)
+                    g.streams[d] = st
+                    g.count[d] = 1
+                    g.crop[d] = crop
+                for d in (1, -1) if kind == "sam2" else ():
                     vs = proc.init_video_session(inference_device=self.device, dtype=torch.float32)
                     inputs = proc(images=pil, device=self.device, return_tensors="pt")
                     # One call for all objects: each call replaces the session's "objects with new input" list.
@@ -1026,21 +1092,23 @@ class Models:
                 sess.frames[init].setdefault("crops", {})[len(sess.groups)] = list(crop)
                 sess.groups.append(g)
         self._tracks[key] = sess
-        log.info("track %s: started at frame %d with %d object(s), %d group(s), crop %s in %.2fs",
-                 key[:8], init, len(seeds), len(sess.groups), mode, time.time() - t0)
+        log.info("track %s: started at frame %d with %d object(s), %d group(s), crop %s, %s in %.2fs",
+                 key[:8], init, len(seeds), len(sess.groups), mode,
+                 "SAM 3.1" if kind == "sam31" else "SAM 2.1", time.time() - t0)
         return sess
 
     def _track_step(self, sess, d, f, img, small, s, h, p):
         H, W = img.shape[:2]
         res = {}
         prev_boxes = sess.frames[f - d]["boxes"]
-        if sess.groups:
+        model = proc = None
+        if any(g.kind == "sam2" for g in sess.groups):
             model, proc = self.video()
         stepped = []   # (group, frame index, previous crop): undone if the GPU runs out mid-step
         crops = {}
         try:
-            self._track_groups(sess, d, img, small, s, p, prev_boxes, model if sess.groups else None,
-                               proc if sess.groups else None, res, stepped, sess.corr.get(f, {}), crops)
+            self._track_groups(sess, d, img, small, s, p, prev_boxes, model, proc, res, stepped,
+                               sess.corr.get(f, {}), crops)
         except torch.cuda.OutOfMemoryError:
             for g, idx, crop in stepped:
                 self._unstep(g, d, idx, crop)
@@ -1051,7 +1119,10 @@ class Models:
 
     def _unstep(self, g, d, idx, crop):
         """Forget frame `idx` of one tracker stream so the same step can run again."""
-        self._forget(g.streams[d], idx)
+        if g.kind == "sam31":
+            g.streams[d].forget_from(idx)
+        else:
+            self._forget(g.streams[d], idx)
         g.count[d] = idx
         if crop is None:
             g.crop.pop(d, None)
@@ -1066,9 +1137,15 @@ class Models:
                 continue
             # A correction key replaces where the object was on the previous frame.
             boxes = [corr.get(str(i)) or prev_boxes.get(str(i)) for i in g.ids]
+            lost = any(not b for b in boxes)
             boxes = [b for b in boxes if b]
             old_crop = g.crop.get(d)
-            crop = self._crop(boxes, s, W, H, p, old_crop) if boxes else g.crop.get(d, [0, 0, W, H])
+            if lost:
+                # An object of this group was not found on the previous frame (fully hidden, or left the
+                # frame): look at the whole frame, so the tracker can find it again wherever it comes back.
+                crop = [0, 0, W, H]
+            else:
+                crop = self._crop(boxes, s, W, H, p, old_crop)
             if corr and p.get("crop_mode", "union") != "off":
                 # The crop must hold every corrected box completely.
                 for i in g.ids:
@@ -1077,9 +1154,23 @@ class Models:
                         crop = [max(0, min(crop[0], int(b[0] / s) - 8)), max(0, min(crop[1], int(b[1] / s) - 8)),
                                 min(W, max(crop[2], int(np.ceil(b[2] / s)) + 8)),
                                 min(H, max(crop[3], int(np.ceil(b[3] / s)) + 8))]
-            pil = Image.fromarray(np.ascontiguousarray(img[crop[1]:crop[3], crop[0]:crop[2]]))
-            inputs = proc(images=pil, device=self.device, return_tensors="pt")
+            rgb = np.ascontiguousarray(img[crop[1]:crop[3], crop[0]:crop[2]])
             idx = g.count[d]
+            if g.kind == "sam31":
+                stepped.append((g, idx, old_crop))
+                g.crop[d] = crop
+                g.count[d] += 1
+                crops[gi] = list(crop)
+                fix = {n: [b[0] / s - crop[0], b[1] / s - crop[1], b[2] / s - crop[0], b[3] / s - crop[1]]
+                       for n, oid in g.tid.items() for b in [corr.get(str(oid))] if b}
+                with torch.inference_mode(), self._autocast():
+                    out = vs.step(idx, rgb, fix)
+                for n, m in out.items():
+                    if n in g.tid:
+                        res[g.tid[n]] = self._from_crop(m, crop, s, small.shape[:2])
+                continue
+            pil = Image.fromarray(rgb)
+            inputs = proc(images=pil, device=self.device, return_tensors="pt")
             stepped.append((g, idx, old_crop))
             g.crop[d] = crop
             g.count[d] += 1
@@ -1120,7 +1211,8 @@ class Models:
         if str(dev).startswith("cuda"):
             used = torch.cuda.memory_allocated() / 2**30
             return (f"OK. Backend: {'SAM 3' if self._sam3_ok else 'Grounding DINO + SAM 2.1 (backup)'}; "
-                    f"GPU {torch.cuda.get_device_name(0)}, {used:.1f} GB in use")
+                    f"GPU {torch.cuda.get_device_name(0)}, {used:.1f} GB in use, "
+                    f"peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GB")
         return f"OK. Device {dev}"
 
     def process(self, img: np.ndarray, p: dict, is_cancelled=lambda: False) -> np.ndarray:
@@ -1230,6 +1322,8 @@ class Handler(socketserver.BaseRequestHandler):
             log.info("request %s", json.dumps({k: v for k, v in params.items()
                                                if k not in ("objects", "corrections")})[:800])
         if mode == "ping":
+            if params.get("reset_peak") and torch.cuda.is_available():
+                torch.cuda.reset_peak_memory_stats()
             try:
                 self.reply(0, self.models.status_text(), np.zeros(w * h, np.float32).tobytes())
             except OSError:
@@ -1316,6 +1410,8 @@ def main():
                         total)
         frac = min(1.0, cap / total)
         torch.cuda.set_per_process_memory_fraction(frac)
+        global GPU_LIMIT_GB
+        GPU_LIMIT_GB = frac * total
         log.info("GPU memory cap: %.1f GB of %.1f GB", frac * total, total)
     Handler.models = Models(args.device, args.sam, args.matte, args.backend, args.dino, args.sam2)
 
@@ -1335,7 +1431,10 @@ def main():
                         m.dino()
                         m.sam2()
                     m.vitmatte()
-                    m.video()
+                    # The default tracker is SAM 3.1; SAM 2.1 video loads only when a node asks for it
+                    # (or SAM 3.1 cannot run here), so one tracker sits in GPU memory, not two.
+                    if m.video31() is None:
+                        m.video()
                     log.info("Ready. Text/point backend: %s",
                              "SAM 3" if m.use_sam3() else "Grounding DINO + SAM 2.1 (backup)")
                 except Exception:

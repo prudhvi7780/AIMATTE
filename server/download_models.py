@@ -3,12 +3,14 @@
 
     .venv\\Scripts\\python.exe download_models.py            # the free models (about 2.9 GB)
     .venv\\Scripts\\python.exe download_models.py --sam3     # also SAM 3 (needs approved access)
+    .venv\\Scripts\\python.exe download_models.py --sam31    # also the SAM 3.1 tracker (about 3.5 GB)
 
 Each model is loaded once on the CPU, exactly as the server loads it, so every file the
 server needs is fetched. Running it again only checks the files; nothing downloads twice.
 """
 import argparse
 import gc
+import os
 import sys
 
 
@@ -22,6 +24,7 @@ def load(proc_cls, model_cls, repo):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sam3", action="store_true", help="also download SAM 3 (needs approved access + hf auth login)")
+    ap.add_argument("--sam31", action="store_true", help="also download the SAM 3.1 tracker weights (about 3.5 GB)")
     args = ap.parse_args()
 
     import transformers as tf
@@ -45,6 +48,17 @@ def main():
              lambda r: load(tf.Sam3TrackerProcessor, tf.Sam3TrackerModel, r)),
         ]
 
+    if args.sam31:
+        def sam31(repo):
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import sam31_tracker
+            if not sam31_tracker.available():
+                raise RuntimeError("the SAM 3.1 tracker code (sam3 package) is not installed")
+            from huggingface_hub import hf_hub_download
+            hf_hub_download(repo, sam31_tracker.WEIGHTS)
+            hf_hub_download(repo, "LICENSE")
+        todo.append(("SAM 3.1 tracker (Tracker Model = SAM 3.1)", "AEmotionStudio/sam3.1", sam31))
+
     failed = []
     for what, repo, fn in todo:
         print("\n== %s\n   %s" % (what, repo), flush=True)
@@ -58,6 +72,9 @@ def main():
         print("\nAll models are ready.")
         return 0
     print("\nNot downloaded: %s" % ", ".join(sorted(set(failed))))
+    if set(failed) == {"AEmotionStudio/sam3.1"}:
+        print("The SAM 3.1 tracker is optional (Tracker Model = SAM 3.1); SAM 2.1 works without it.")
+        return 0
     if set(failed) == {"facebook/sam3"}:
         print("SAM 3 is optional. AI MATTE works without it (it uses Grounding DINO + SAM 2.1).")
         print("To get it: accept the license at https://huggingface.co/facebook/sam3, run")

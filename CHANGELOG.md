@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.1.0 - SAM 3.1 tracking
+
+- **SAM 3.1** is the tracker for every node (SAM 2.1 is no longer a choice). It finds an
+  object again after it was fully hidden (behind a person, a wall, out of frame); on the
+  whole frame (Crop Mode Off) SAM 2.1 does not. On hair edges and flicker it measured
+  slightly better.
+  It needs an RTX 30 series or newer GPU with 8 GB or more (about 4.6 GB in use); on
+  older or 6 GB cards, or without the SAM 3.1 download, the node tracks with **SAM 2.1**
+  by itself as a backup (about 3.7 GB).
+- SETUP installs Meta's SAM 3.1 tracker code and downloads its weights (about 3.5 GB more).
+  `SETUP.bat -NoSam31` skips it.
+- The tracker crop now opens to the whole frame while an object is lost, so a hidden
+  object can be found again where it comes back (with either tracker).
+- **Crop Padding** default 20% -> **50%**: with 20-40% the tracker could take two
+  look-alike objects as one after they crossed; 50% keeps them apart. Tested on synthetic
+  shots with known mattes (occlusion 0.48 -> 0.96, crossing 0.70 -> 0.96 for SAM 3.1;
+  hair edges still better than 2.0).
+
+Tested: Nuke 15.2 and Nuke 17.1 on Windows 10 with an RTX 4090, with the AI limited to 6 GB (SAM 3.1)
+and 4 GB (falls back to SAM 2.1). Not yet tested: DaVinci Resolve, other GPUs.
+
 ## 2.0.0 - first public release
 
 - Node name **AI MATTE**. Panel groups, top to bottom: Input Color, Display Mode, Tracking

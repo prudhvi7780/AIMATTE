@@ -3,15 +3,18 @@
 # Options:
 #   -SkipModels   do not download the AI models now (they download on the first render)
 #   -Sam3         also download SAM 3 (needs approved access on Hugging Face + hf auth login)
+#   -NoSam31      do not install the SAM 3.1 tracker (Tracker Model = SAM 3.1, about 3.5 GB more)
 #   -InstallDir   where the server goes (default %USERPROFILE%\FreeAiMatte; the plugin looks there)
 param(
     [switch]$SkipModels,
     [switch]$Sam3,
+    [switch]$NoSam31,
     [string]$InstallDir = (Join-Path $env:USERPROFILE 'FreeAiMatte')
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # much faster downloads in Windows PowerShell
 $root = Split-Path -Parent $PSScriptRoot
+$Sam31Commit = '31cb7e624e4fe95301b1be1d4e809111593d2e45'   # facebookresearch/sam3, tested with AI MATTE
 
 function Step($n, $text) { Write-Host ""; Write-Host "[$n/6] $text" -ForegroundColor Cyan }
 function Warn($text) { Write-Host "  WARNING: $text" -ForegroundColor Yellow }
@@ -82,7 +85,7 @@ Step 3 'Copying the AI server'
 $srv = Join-Path $InstallDir 'server'
 New-Item -ItemType Directory -Force $srv | Out-Null
 Copy-Item (Join-Path $root 'server\*.py') $srv -Force
-Copy-Item (Join-Path $root 'server\requirements.txt') $srv -Force
+Copy-Item (Join-Path $root 'server\requirements*.txt') $srv -Force
 # Keep settings typed into start_server.bat: copy it only the first time.
 if (-not (Test-Path (Join-Path $srv 'start_server.bat'))) { Copy-Item (Join-Path $root 'server\start_server.bat') $srv }
 Ok $srv
@@ -102,6 +105,16 @@ if ($LASTEXITCODE) { throw 'PyTorch install failed (internet connection?). Run S
 Write-Host '  AI libraries...'
 & $venvPy -m pip install -r (Join-Path $srv 'requirements.txt') --quiet --disable-pip-version-check
 if ($LASTEXITCODE) { throw 'Installing the AI libraries failed (internet connection?). Run SETUP.bat again.' }
+if (-not $NoSam31) {
+    # Meta's SAM 3.1 code, a fixed version (zip from GitHub: no git needed). --no-deps: its numpy<2 pin
+    # would downgrade numpy for the other models; the tracker works with numpy 2.
+    Write-Host '  SAM 3.1 tracker code...'
+    & $venvPy -m pip install --no-deps --quiet --disable-pip-version-check "https://github.com/facebookresearch/sam3/archive/$Sam31Commit.zip"
+    if (-not $LASTEXITCODE) {
+        & $venvPy -m pip install -r (Join-Path $srv 'requirements-sam31.txt') --quiet --disable-pip-version-check 2>$null   # hides pip's note about sam3's numpy<2 pin
+    }
+    if ($LASTEXITCODE) { Warn 'SAM 3.1 tracker not installed (internet connection?). SAM 2.1 still works; run SETUP.bat again to retry.' }
+}
 
 # 5. Check -------------------------------------------------------------------------------
 Step 5 'Checking PyTorch and the GPU'
@@ -109,7 +122,7 @@ Step 5 'Checking PyTorch and the GPU'
 if ($LASTEXITCODE) { throw 'PyTorch does not start.' }
 
 # 6. Models ------------------------------------------------------------------------------
-Step 6 'Downloading the AI models (about 2.9 GB, only the first time)'
+Step 6 ('Downloading the AI models (about {0} GB, only the first time)' -f $(if ($NoSam31) { '2.9' } else { '6.4' }))
 if ($SkipModels) {
     Ok 'Skipped: they download on the first render.'
 } else {
@@ -117,6 +130,7 @@ if ($SkipModels) {
     $env:TRANSFORMERS_VERBOSITY = 'error'
     $dmArgs = @('-I', (Join-Path $srv 'download_models.py'))
     if ($Sam3) { $dmArgs += '--sam3' }
+    if (-not $NoSam31) { $dmArgs += '--sam31' }
     & $venvPy @dmArgs
     if ($LASTEXITCODE) { Warn 'Some models did not download. They will be fetched on the first render, or run SETUP.bat again.' }
 }

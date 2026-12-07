@@ -60,8 +60,8 @@
 #define PLUGIN_GROUPING   "AI"
 #define PLUGIN_IDENTIFIER "org.freeaimatte.FreeAiMatte"
 #define PLUGIN_VERSION_MAJOR 0
-#define PLUGIN_VERSION_MINOR 8
-#define PLUGIN_VERSION_LABEL "2.0.0"   // shown in Help and Diagnostics > Version
+#define PLUGIN_VERSION_MINOR 9
+#define PLUGIN_VERSION_LABEL "2.1.0"   // shown in Help and Diagnostics > Version
 #define SERVER_DIR_NAME   "FreeAiMatte"   // %USERPROFILE%\<this>\server\start_server.bat
 #define DEFAULT_PORT      50551
 // ---------------------------------------------------------------------------
@@ -1092,15 +1092,21 @@ static void defineParams(OfxParamSetHandle ps) {
 
     // Tracking Options
     defineGroup(ps, "grpTrackOpts", "Tracking Options", false);
+    // Tracking always uses SAM 3.1 (the server falls back to SAM 2.1 by itself on GPUs where SAM 3.1
+    // cannot run). The old Tracker Model choice is kept hidden so scripts that saved it still open cleanly.
+    p = defineParam(ps, kOfxParamTypeChoice, "trackerModel", "Tracker Model", "Not used: tracking uses SAM 3.1.",
+                    "grpTrackOpts");
+    choices(p, {"SAM 2.1", "SAM 3.1"}, 1);
+    gProp->propSetInt(p, kOfxParamPropSecret, 0, 1);
     p = defineParam(ps, kOfxParamTypeChoice, "cropMode", "Crop Mode",
         "What the tracker looks at. Union: objects close together share one tight crop, objects far apart get "
         "their own, so the AI only reads the selected areas (recommended). Per Object: a crop and tracker for each object (best for objects far apart, slower). "
         "Off: the whole frame.", "grpTrackOpts");
     choices(p, {"Union (Recommended)", "Per Object", "Off (Full Frame)"}, 0);
     p = defineParam(ps, kOfxParamTypeDouble, "cropPadding", "Crop Padding (%)",
-        "Room around the objects in the crop, as % of their size. More = keeps fast objects inside the crop.",
+        "Room around the objects in the crop, as % of their size. More = keeps fast objects inside the crop and lets the tracker tell look-alike objects apart when they cross (50 tested; below 40 SAM 3.1 can grab both).",
         "grpTrackOpts");
-    rangeD(p, 20.0, 0.0, 100.0, 0.0, 50.0);
+    rangeD(p, 50.0, 0.0, 100.0, 0.0, 100.0);
     p = defineParam(ps, kOfxParamTypeDouble, "cropStabilize", "Crop Stabilize %",
         "Smooths how the crop follows the objects (less jitter). The crop always still holds the objects.",
         "grpTrackOpts");
@@ -1325,7 +1331,7 @@ static void defineParams(OfxParamSetHandle ps) {
     // License
     defineGroup(ps, "grpLicense", "License", false);
     p = defineParam(ps, kOfxParamTypeString, "licenseText", "License", nullptr, "grpLicense");
-    guideText(p, "AI MATTE " PLUGIN_VERSION_LABEL " is free. Created by PRUDHVI.\n\nAI models it uses, each under its own license:\n  SAM 2.1 (Meta) - Apache 2.0\n  SAM 3 (Meta) - SAM License (only if installed)\n  Grounding DINO - Apache 2.0\n  ViTMatte edge refiner - code MIT; its weights were trained on Distinctions-646\n      and Composition-1k, which are for non-commercial research only.\n  OpenFX headers - BSD 3-Clause\nBecause of the ViTMatte weights, use AI MATTE for non-commercial work unless the\nedge refiner is retrained. Full notices: Open License Folder.");
+    guideText(p, "AI MATTE " PLUGIN_VERSION_LABEL " is free. Created by PRUDHVI.\n\nAI models it uses, each under its own license:\n  SAM 3.1 tracker (Meta) - SAM License\n  SAM 2.1 (Meta) - Apache 2.0\n  SAM 3 (Meta) - SAM License (only if installed)\n  Grounding DINO - Apache 2.0\n  ViTMatte edge refiner - code MIT; its weights were trained on Distinctions-646\n      and Composition-1k, which are for non-commercial research only.\n  OpenFX headers - BSD 3-Clause\nBecause of the ViTMatte weights, use AI MATTE for non-commercial work unless the\nedge refiner is retrained. Full notices: Open License Folder.");
     defineParam(ps, kOfxParamTypePushButton, "openLicenses", "Open License Folder",
         "Open the folder with the third-party license notices.", "grpLicense");
 
@@ -1348,7 +1354,7 @@ static void defineParams(OfxParamSetHandle ps) {
     p = defineParam(ps, kOfxParamTypeString, "guide07", "7. Refiners", nullptr, "grpGuide");
     guideText(p, "Mask Output - HQ Refiner (soft edges: hair, motion blur) or Coarse Mask (hard, fast).\nRefine At - Full Resolution: the refiner reads the source pixels (best hair and detail).\n    Working Size: faster, softer detail on 4K footage.\nShow Trimap - white = sure object, grey = edge band the refiner solves, black = background.\nRefiner Model - ViTMatte Hair (default) keeps hair strands; Classic gives simpler edges.\nTrimap Erode / Dilate - how far the edge band reaches inside / outside the object.\n    The refiner only finds hair inside the band: raise Dilate for big hair and motion blur.\nTrimap Pre-Blur - smooths a jagged mask before the trimap is built.");
     p = defineParam(ps, kOfxParamTypeString, "guide08", "8. Tracking Options", nullptr, "grpGuide");
-    guideText(p, "Crop Mode - Union: tight crops around the selected objects only; objects close together\n    share a crop (recommended). The dashed AI CROP outline shows what the AI reads.\n    Per Object: one crop each (objects far apart). Off: the whole frame.\nCrop Padding % - room around the objects. Raise it for fast motion.\nCrop Stabilize % - steadier crop.  Crop Aspect Limit - how long and thin the crop may be.\nEdge Padding - extra pixels around the crop.\nEnrich First Frame - start tracking from the refined matte (keeps thin parts).\nAuto Fit BBox to Mask - on tracked frames the box hugs the matte; off: it keeps the\n    size you drew. On the Init Frame the box always stays as you drew it.\nRe-assign Object on Drag - moving a box on the Init Frame clears its refine points.");
+    guideText(p, "Tracking uses SAM 3.1: it finds objects again after they were fully hidden (RTX 30 series\n    or newer, 8 GB+; on older or 6 GB GPUs the server uses SAM 2.1 by itself).\nCrop Mode - Union: tight crops around the selected objects only; objects close together\n    share a crop (recommended). The dashed AI CROP outline shows what the AI reads.\n    Per Object: one crop each (objects far apart). Off: the whole frame.\nCrop Padding % - room around the objects. Raise it for fast motion.\nCrop Stabilize % - steadier crop.  Crop Aspect Limit - how long and thin the crop may be.\nEdge Padding - extra pixels around the crop.\nEnrich First Frame - start tracking from the refined matte (keeps thin parts).\nAuto Fit BBox to Mask - on tracked frames the box hugs the matte; off: it keeps the\n    size you drew. On the Init Frame the box always stays as you drew it.\nRe-assign Object on Drag - moving a box on the Init Frame clears its refine points.");
     p = defineParam(ps, kOfxParamTypeString, "guide09", "9. Edge Stabilization", nullptr, "grpGuide");
     guideText(p, "Stabilize Edges Over Time (on by default) - follows the motion of the picture and\n    blends each frame's edges with the previous frame's, so edges do not flicker.\nStabilization Strength - how much of the previous frame is kept.\nMotion Sensitivity - raise it if moving edges smear or lag; lower it if edges still flicker.");
     p = defineParam(ps, kOfxParamTypeString, "guide10", "10. Bake Tracking Cache", nullptr, "grpGuide");
@@ -1846,7 +1852,7 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
     getParam(ps, "initFrame", t, &initFrame);
     getParam(ps, "trackEpoch", t, &epoch);
     int cropMode = 0, edgePad = 20, enrich = 1, stabilize = 0;
-    double cropPad = 20, cropStab = 0, cropAspect = 1.5, stabStrength = 60, stabMotion = 40;
+    double cropPad = 50, cropStab = 0, cropAspect = 1.5, stabStrength = 60, stabMotion = 40;
     getParam(ps, "cropMode", t, &cropMode);
     getParam(ps, "cropPadding", t, &cropPad);
     getParam(ps, "cropStabilize", t, &cropStab);
@@ -2018,12 +2024,13 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
             "\"erode\":%.3f,\"dilate\":%.3f,\"preblur\":%s,\"mask_grow\":%.3f,\"feather\":%.3f,"
             "\"working_size\":%d,\"want_trimap\":%s,\"want_labels\":%s,"
             "\"crop_mode\":\"%s\",\"crop_pad\":%.3f,\"crop_stab\":%.3f,\"crop_aspect\":%.3f,\"edge_pad\":%.3f,"
-            "\"enrich\":%s,\"stabilize\":%s,\"stab_strength\":%.3f,\"stab_motion\":%.3f,",
+            "\"enrich\":%s,\"stabilize\":%s,\"stab_strength\":%.3f,\"stab_motion\":%.3f,\"tracker\":\"%s\",",
             detail, scoreThr, iouThr, maskOutput == 0 ? "true" : "false",
             erode * rs[0], dilate * rs[0], preblur ? "true" : "false", grow * rs[0], feather * rs[0],
             workScaled, showTri ? "true" : "false", wantLabels ? "true" : "false",
             cropName, cropPad, cropStab, cropAspect, edgePad * rs[0],
-            enrich ? "true" : "false", (stabilize && doTrack) ? "true" : "false", stabStrength, stabMotion) +
+            enrich ? "true" : "false", (stabilize && doTrack) ? "true" : "false", stabStrength, stabMotion,
+            "sam31") +
             fmt("\"bin_threshold\":%.3f,\"remove_sprinkles\":%.3f,\"fill_holes\":%.3f,\"edge_smooth\":%.3f,"
                 "\"refine_size\":%d,\"guided_radius\":%.3f,\"guided_eps\":%.6f,\"debug\":%s,\"refiner\":\"%s\"}",
                 binThr, sprinkles * rs[0] * rs[1], holes * rs[0] * rs[1], edgeSmooth * rs[0],

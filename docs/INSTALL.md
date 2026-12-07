@@ -24,7 +24,7 @@ AI MATTE has two parts that work together:
 |---|---|---|
 | **The plugin** | `FreeAiMatte.ofx.bundle`, a small OFX plugin (C++) that adds the AI MATTE node | `C:\Program Files\Common Files\OFX\Plugins\` (Nuke and Resolve both read this folder) |
 | **The AI server** | A Python program that runs the AI models on your graphics card | `%USERPROFILE%\FreeAiMatte\server\` (for example `C:\Users\YourName\FreeAiMatte\server`) |
-| **The AI models** | Downloaded once from Hugging Face (about 2.9 GB) | `%USERPROFILE%\.cache\huggingface\hub\` |
+| **The AI models** | Downloaded once from Hugging Face (about 6.4 GB; 2.9 GB without SAM 3.1) | `%USERPROFILE%\.cache\huggingface\hub\` |
 
 ```
  Nuke / Resolve                           AI server (Python, on your GPU)
@@ -44,7 +44,8 @@ The AI models used:
 | Model | Job | License |
 |---|---|---|
 | Grounding DINO (base) | Finds objects from a text prompt | Apache 2.0 |
-| SAM 2.1 (hiera-large) | Makes the mask from a box or points, tracks it through the shot | Apache 2.0 |
+| SAM 3.1 (tracker) | Tracks the objects through the shot (default tracker); finds them again after they were fully hidden | Meta SAM License |
+| SAM 2.1 (hiera-large) | Makes the mask from a box or points; tracks on GPUs where SAM 3.1 cannot run | Apache 2.0 |
 | ViTMatte Hair (Distinctions-646) | Soft edges and hair strands (default refiner) | MIT code, weights for non-commercial research |
 | ViTMatte Classic (Composition-1k) | Alternative edge refiner | MIT code, weights for non-commercial research |
 | SAM 3 (optional) | Newer mask and tracking model; used automatically if you have access | Meta SAM License (gated) |
@@ -61,8 +62,8 @@ decides whether it runs:
 | Graphics card memory (VRAM) | Result | Example cards |
 |---|---|---|
 | 4 GB or less | **Not supported** (runs out of memory) | GTX 1650, RTX 3050 4 GB Laptop |
-| **6 GB** | **Minimum.** Works with the default settings, including 4K plates. Close other GPU-heavy apps; keep *Working Size* at 1920 or lower | RTX 2060, RTX 3060 Laptop, RTX 4050 Laptop |
-| **8 GB** | **Recommended minimum.** Room for Nuke/Resolve and the AI together | RTX 3060 Ti, RTX 3070, RTX 4060, RTX 2080 |
+| **6 GB** | **Minimum.** Works with the default settings, including 4K plates; tracks with SAM 2.1 (SAM 3.1 needs 8 GB). Close other GPU-heavy apps; keep *Working Size* at 1920 or lower | RTX 2060, RTX 3060 Laptop, RTX 4050 Laptop |
+| **8 GB** | **Recommended minimum.** Room for Nuke/Resolve and the AI together; tracks with SAM 3.1 (RTX 30 series or newer) | RTX 3060 Ti, RTX 3070, RTX 4060, RTX 2080 |
 | 12 - 16 GB | Comfortable; also for SAM 3 | RTX 3060 12 GB, RTX 4070, RTX 3080, RTX 4080 |
 | 24 GB or more | What AI MATTE was developed and tested on | RTX 3090, **RTX 4090**, RTX 5090 |
 
@@ -83,7 +84,19 @@ card stays free for Nuke or Resolve:
 | 4 GB | Works, no memory errors, about 2.5 s per frame |
 | 3 GB | Fails: "GPU memory full" |
 
-So the AI needs about **4 GB** of graphics memory. With Windows and Nuke/Resolve also
+**Tracker and VRAM** (RTX 4090, test shots at the default Working Size 1920, highest
+memory use while tracking with the hair edge refiner):
+
+| Tracker | AI memory used | Used when |
+|---|---|---|
+| SAM 3.1 (default) | about **4.6 GB** | RTX 30 series or newer **and** an AI memory limit of 5 GB or more (cards with 8 GB or more) |
+| SAM 2.1 | about **3.7 GB** | RTX 20 / GTX 16, 6 GB cards (limit 4 GB), or SETUP run with `-NoSam31` |
+
+Every node tracks with SAM 3.1; there is nothing to choose. The server switches to SAM 2.1
+by itself only on a card where SAM 3.1 cannot run, and `server.log` says why. With a 4 GB limit, SAM 3.1 plus the edge
+refiner ran out of memory in testing, which is why 6 GB cards use SAM 2.1.
+
+From the 4K measurements, the AI needs about **4 GB** of graphics memory. With Windows and Nuke/Resolve also
 using the card, the smallest card that works is **6 GB**. Only the RTX 4090 has been
 tested; other cards are expected to work by these numbers, and reports are welcome.
 
@@ -108,9 +121,9 @@ falls back to the CPU, which works but takes minutes per frame.
 |---|---|---|
 | Windows | Windows 10 64-bit | Windows 10 / 11 64-bit |
 | System RAM | 16 GB | 32 GB or more (tracked mattes are kept in RAM: 20% of RAM by default) |
-| Free disk space | 10 GB (Python environment about 4.7 GB + models about 2.9 GB + downloads) | 20 GB on an SSD |
+| Free disk space | 15 GB (Python environment about 4.8 GB + models about 6.4 GB + downloads) | 25 GB on an SSD |
 | Python | Installed automatically by SETUP.bat (3.12) | |
-| Internet | Needed during install (about 8 GB of downloads) | |
+| Internet | Needed during install (about 11 GB of downloads) | |
 | Nuke | Tested: **Nuke 15.2** and **Nuke 17.1** | |
 | DaVinci Resolve | Not tested yet (OFX plugins work in Resolve and Resolve Studio; please report results) | |
 
@@ -132,7 +145,7 @@ new enough driver.
 ### Step 2 - Download AI MATTE
 
 On the GitHub page click the green **Code** button > **Download ZIP** (or download
-`AIMATTE-2.0.0-win64.zip` from **Releases** on the right; both contain the same files).
+`AIMATTE-2.1.0-win64.zip` from **Releases** on the right; both contain the same files).
 Right-click the zip > **Extract All...** and extract it, for example to `C:\AIMATTE`.
 
 ```
@@ -160,7 +173,7 @@ C:\AIMATTE\
 | 3/6 | Copies the AI server to `%USERPROFILE%\FreeAiMatte\server` | seconds |
 | 4/6 | Makes a private Python environment and installs PyTorch (CUDA 12.8), transformers and OpenCV (about 5 GB) | 5 - 20 min |
 | 5/6 | Checks that PyTorch sees your GPU: prints `CUDA GPU: <your card>` | seconds |
-| 6/6 | Downloads the AI models (about 2.9 GB) | 2 - 10 min |
+| 6/6 | Downloads the AI models (about 6.4 GB, including the SAM 3.1 tracker) | 5 - 20 min |
 | Plugin | Copies the plugin into `C:\Program Files\Common Files\OFX\Plugins`. Windows asks **"Do you want to allow this app to make changes?"**: click **Yes** | seconds |
 
 3. When you see **DONE**, press a key to close the window. Restart Nuke or Resolve if they
@@ -174,8 +187,9 @@ If something goes wrong the window shows the error in red; see
 
 Options for experts (run from PowerShell in the AI MATTE folder):
 `powershell -ExecutionPolicy Bypass -File scripts\setup_server.ps1 -SkipModels`
-(models download on the first render instead) or `-Sam3` (also SAM 3, see
-[section 5](#5-optional-sam-3)).
+(models download on the first render instead), `-Sam3` (also SAM 3, see
+[section 5](#5-optional-sam-3)) or `-NoSam31` (no SAM 3.1 tracker: 3.5 GB less, tracking
+uses SAM 2.1). `SETUP.bat -NoSam31` from a Command Prompt does the same.
 
 ---
 
@@ -192,7 +206,7 @@ Options for experts (run from PowerShell in the AI MATTE folder):
      minutes"*. Wait a minute and click **Test Connection** again.
    - When it is ready the message starts with **"AI server on port 50551:"** and names the
      models in use.
-   - **Version** shows `2.0.0`.
+   - **Version** shows `2.1.0`.
 4. Open **Object Tools**, tick **Add Bbox Object**, and drag a box around a person in the
    Viewer. After a moment the matte appears (red tint = object 1).
 5. Play or scrub: the object is tracked through the shot.

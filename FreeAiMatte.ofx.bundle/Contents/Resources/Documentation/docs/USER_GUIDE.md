@@ -70,10 +70,12 @@ the current one.
 
 ### Tracking Options
 
+Tracking always uses **SAM 3.1**, Meta's newest tracker: it finds an object again after it was fully hidden (behind someone, out of frame). It needs an RTX 30 series or newer GPU with 8 GB or more; on RTX 20 / GTX 16 and 6 GB cards the server uses SAM 2.1 by itself (`server.log` says which one tracked).
+
 | Control | Default | Meaning |
 |---|---|---|
-| Crop Mode | Union (Recommended) | The tracker works on a crop around the objects, not the whole frame: sharper on small objects, less GPU memory. **Union**: a tight crop around each selected object; objects close together share one crop, so the AI never reads the rest of the frame. The viewer shows each crop as a dashed **AI CROP** outline. **Per Object**: one crop and tracker per object, best when objects are far apart. **Off (Full Frame)**: no crop. |
-| Crop Padding (%) | 20 | Extra room around the objects, as a share of their longer side. |
+| Crop Mode | Union (Recommended) | The tracker works on a crop around the objects, not the whole frame: sharper on small objects, less GPU memory. **Union**: a tight crop around each selected object; objects close together share one crop, so the AI never reads the rest of the frame. The viewer shows each crop as a dashed **AI CROP** outline. **Per Object**: one crop and tracker per object, best when objects are far apart. **Off (Full Frame)**: no crop. While an object is lost (hidden), the crop opens to the whole frame so the tracker can find it again. |
+| Crop Padding (%) | 50 | Extra room around the objects, as a share of their longer side. 50 keeps look-alike objects apart when they cross; lower it only for very small objects on a busy background. |
 | Crop Stabilize % | 0 | Smooths the crop's movement from frame to frame. The crop always still holds the objects. |
 | Crop Aspect Limit | 1.5 | Widest width:height (or height:width) the crop may have. |
 | Edge Padding | 20 | Extra pixels (at Working Size) added on every side of the crop. |
@@ -172,7 +174,7 @@ Groups in the panel, top to bottom (all closed except Input Color):
 | | Feather, Mask Offset X / Y, Invert | Blur, move or flip the matte |
 | Edge Stabilization | Stabilize Edges Over Time, Strength, Motion Sensitivity | Less edge flicker (see Edge Stabilization) |
 | Memory and Undo | Tracked Mask RAM, Undo Steps, Undo, Redo | RAM for tracked mattes; undo history |
-| Help and Diagnostics | Version, Open Documentation, Open Logs Folder, Detailed Logging, Server Port, Test Connection | Version 2.0.0; this manual; `%USERPROFILE%\FreeAiMatte\logs` (plugin.log, server.log) |
+| Help and Diagnostics | Version, Open Documentation, Open Logs Folder, Detailed Logging, Server Port, Test Connection | Version 2.1.0; this manual; `%USERPROFILE%\FreeAiMatte\logs` (plugin.log, server.log) |
 | License | License text, Open License Folder | Models used and their licenses |
 
 ## Where files are

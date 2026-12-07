@@ -1,0 +1,9 @@
+# SAM 3.1 tracker (Tracker Model = SAM 3.1). setup_server.ps1 installs Meta's sam3 package itself with
+# --no-deps (its numpy<2 pin is not needed by the tracker), then these libraries.
+timm>=1.0.17
+ftfy==6.1.1
+regex
+iopath>=0.1.10
+tqdm
+pycocotools
+einops
