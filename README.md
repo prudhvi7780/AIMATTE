@@ -4,7 +4,7 @@
 Draw a box around a person or object and AI MATTE makes a soft-edged matte with hair
 detail, tracked through the whole shot. Everything runs locally on your NVIDIA GPU.
 
-Created by **PRUDHVI** · Version **2.1.0** · [Changelog](CHANGELOG.md)
+Created by **PRUDHVI** · Version **2.1.1** · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -107,7 +107,7 @@ in the AI cannot crash them.
 
 ## Status
 
-Version 2.1.0 (SAM 3.1 tracking) is tested in **Nuke 15.2** and **Nuke 17.1** on
+Version 2.1.1 (SAM 3.1 tracking) is tested in **Nuke 15.2** and **Nuke 17.1** on
 Windows 10 with an **RTX 4090**. Not tested yet: DaVinci Resolve, other GPUs, SAM 3. Reports are welcome:
 open an issue with your GPU, host version and the log files from
 `%USERPROFILE%\FreeAiMatte\logs` (never attach client footage, passwords or tokens).

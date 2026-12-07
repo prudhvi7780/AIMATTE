@@ -60,8 +60,8 @@
 #define PLUGIN_GROUPING   "AI"
 #define PLUGIN_IDENTIFIER "org.freeaimatte.FreeAiMatte"
 #define PLUGIN_VERSION_MAJOR 0
-#define PLUGIN_VERSION_MINOR 9
-#define PLUGIN_VERSION_LABEL "2.1.0"   // shown in Help and Diagnostics > Version
+#define PLUGIN_VERSION_MINOR 10
+#define PLUGIN_VERSION_LABEL "2.1.1"   // shown in Help and Diagnostics > Version
 #define SERVER_DIR_NAME   "FreeAiMatte"   // %USERPROFILE%\<this>\server\start_server.bat
 #define DEFAULT_PORT      50551
 // ---------------------------------------------------------------------------

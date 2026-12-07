@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.1 - AI server starts from Nuke again
+
+- Fixed: when Nuke started the AI server by itself, the server could not load PyTorch
+  (Windows error 1114 in c10.dll), so the node kept showing "AI server is starting".
+  Programs started by Nuke inherit Nuke's DLL folder, which holds Nuke's own older
+  PyTorch files; the server now resets it before loading anything.
+  Tested: the plugin starts the server and renders in Nuke 15.2 and Nuke 17.1.
+- Update from 2.1.0: run SETUP.bat from the new zip (or copy `server\server.py` to
+  `%USERPROFILE%\FreeAiMatte\server`), then restart Nuke.
+
 ## 2.1.0 - SAM 3.1 tracking
 
 - **SAM 3.1** is the tracker for every node (SAM 2.1 is no longer a choice). It finds an

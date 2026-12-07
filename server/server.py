@@ -24,6 +24,13 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
+if sys.platform == "win32":
+    # When Nuke starts this server, Windows hands down Nuke's DLL folder (SetDllDirectory), and Nuke
+    # ships its own older PyTorch / CUDA / OpenMP DLLs. PyTorch would load those and fail
+    # ("WinError 1114 ... c10.dll"). Reset it before anything loads.
+    import ctypes
+    ctypes.windll.kernel32.SetDllDirectoryW(None)
+
 import cv2
 import numpy as np
 import torch
