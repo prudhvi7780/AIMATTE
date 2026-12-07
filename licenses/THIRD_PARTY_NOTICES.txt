@@ -1,0 +1,41 @@
+AI MATTE (FreeAiMatte) - third-party notices
+============================================
+
+This plugin bundle contains only AI MATTE code. The AI models are NOT
+shipped in the bundle: the local server downloads them from their original
+publishers on first use, under their own licenses.
+
+OpenFX headers (compile-time only)
+  BSD 3-Clause, Copyright (c) The Open Effects Association Ltd.
+  https://github.com/AcademySoftwareFoundation/openfx
+
+Meta Segment Anything Model 3 (SAM 3)  - downloaded by the server
+  SAM License, Copyright (c) Meta Platforms, Inc. and affiliates.
+  https://huggingface.co/facebook/sam3
+  https://github.com/facebookresearch/sam3/blob/main/LICENSE
+
+ViTMatte  - downloaded by the server
+  MIT License, Copyright (c) 2023 hustvl
+  https://github.com/hustvl/ViTMatte
+  https://huggingface.co/hustvl/vitmatte-base-distinctions-646  (default, "ViTMatte Hair")
+  https://huggingface.co/hustvl/vitmatte-base-composition-1k     ("ViTMatte Classic")
+  Note: the published weights were trained on Distinctions-646 and Composition-1k,
+  whose images are licensed for non-commercial research. Check those terms before
+  using mattes from this refiner commercially.
+
+Grounding DINO  - downloaded by the server (used when SAM 3 is not available)
+  Apache License 2.0, Copyright (c) IDEA Research
+  https://huggingface.co/IDEA-Research/grounding-dino-base
+
+SAM 2.1  - downloaded by the server (masks and tracking when SAM 3 is not available)
+  Apache License 2.0, Copyright (c) Meta Platforms, Inc. and affiliates.
+  https://huggingface.co/facebook/sam2.1-hiera-large
+
+OpenCV  - used by the server
+  Apache License 2.0, https://github.com/opencv/opencv
+
+Hugging Face transformers  - used by the server
+  Apache License 2.0, https://github.com/huggingface/transformers
+
+PyTorch  - used by the server
+  BSD-style license, https://github.com/pytorch/pytorch

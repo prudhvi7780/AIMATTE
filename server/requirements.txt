@@ -1,0 +1,8 @@
+# Install torch first with the CUDA wheel index (setup.ps1 does this):
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+transformers>=4.57
+huggingface_hub
+accelerate
+numpy
+opencv-python-headless
+pillow

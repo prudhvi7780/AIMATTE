@@ -1,0 +1,9 @@
+build/
+release/
+__pycache__/
+*.pyc
+.venv/
+build/**/*.ofx
+*.ofx.old*
+*.log
+*.zip
