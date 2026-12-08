@@ -111,7 +111,11 @@ if (-not $NoSam31) {
     Write-Host '  SAM 3.1 tracker code...'
     & $venvPy -m pip install --no-deps --quiet --disable-pip-version-check "https://github.com/facebookresearch/sam3/archive/$Sam31Commit.zip"
     if (-not $LASTEXITCODE) {
-        & $venvPy -m pip install -r (Join-Path $srv 'requirements-sam31.txt') --quiet --disable-pip-version-check 2>$null   # hides pip's note about sam3's numpy<2 pin
+        # pip writes a note about sam3's numpy<2 pin to stderr; Windows PowerShell 5.1 turns any
+        # stderr line into an error under 'Stop', so let it pass here and check the exit code instead.
+        $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        & $venvPy -m pip install -r (Join-Path $srv 'requirements-sam31.txt') --quiet --disable-pip-version-check 2>$null
+        $ErrorActionPreference = $eap
     }
     if ($LASTEXITCODE) { Warn 'SAM 3.1 tracker not installed (internet connection?). SAM 2.1 still works; run SETUP.bat again to retry.' }
 }

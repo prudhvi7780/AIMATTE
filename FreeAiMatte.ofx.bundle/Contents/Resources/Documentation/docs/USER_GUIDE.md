@@ -174,7 +174,7 @@ Groups in the panel, top to bottom (all closed except Input Color):
 | | Feather, Mask Offset X / Y, Invert | Blur, move or flip the matte |
 | Edge Stabilization | Stabilize Edges Over Time, Strength, Motion Sensitivity | Less edge flicker (see Edge Stabilization) |
 | Memory and Undo | Tracked Mask RAM, Undo Steps, Undo, Redo | RAM for tracked mattes; undo history |
-| Help and Diagnostics | Version, Open Documentation, Open Logs Folder, Detailed Logging, Server Port, Test Connection | Version 2.1.1; this manual; `%USERPROFILE%\FreeAiMatte\logs` (plugin.log, server.log) |
+| Help and Diagnostics | Version, Open Documentation, Open Logs Folder, Detailed Logging, Server Port, Test Connection | Version 2.1.2; this manual; `%USERPROFILE%\FreeAiMatte\logs` (plugin.log, server.log) |
 | License | License text, Open License Folder | Models used and their licenses |
 
 ## Where files are

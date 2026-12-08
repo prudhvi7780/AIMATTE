@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.1.2 - SETUP works on a fresh computer, panel groups open
+
+- Fixed: on a computer without an earlier AI MATTE install, SETUP.bat stopped at
+  "SAM 3.1 tracker code" with a red "pip's dependency resolver" error. pip only prints a
+  note there (Meta's sam3 package asks for numpy<2, which the tracker does not need), but
+  Windows PowerShell treated the note as an error. SETUP now ignores the note and checks
+  pip's result instead.
+- The main panel groups open by themselves when you add the node or open a script:
+  Input Color, Display Mode, Tracking Mode, Bake Tracking Cache, Object Tools and Refiners.
+  Nuke does not save which groups you opened, so before they were always closed again.
+- Update from 2.1.1: extract the new zip and double-click SETUP.bat (quick: everything
+  else is already installed), then restart Nuke.
+
+Tested: SETUP.bat on a clean %USERPROFILE%\FreeAiMatte with an RTX 4090 (SAM 3.1 tracker
+loads), and the panel in Nuke.
+
 ## 2.1.1 - AI server starts from Nuke again
 
 - Fixed: when Nuke started the AI server by itself, the server could not load PyTorch

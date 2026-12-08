@@ -60,8 +60,8 @@
 #define PLUGIN_GROUPING   "AI"
 #define PLUGIN_IDENTIFIER "org.freeaimatte.FreeAiMatte"
 #define PLUGIN_VERSION_MAJOR 0
-#define PLUGIN_VERSION_MINOR 10
-#define PLUGIN_VERSION_LABEL "2.1.1"   // shown in Help and Diagnostics > Version
+#define PLUGIN_VERSION_MINOR 11
+#define PLUGIN_VERSION_LABEL "2.1.2"   // shown in Help and Diagnostics > Version
 #define SERVER_DIR_NAME   "FreeAiMatte"   // %USERPROFILE%\<this>\server\start_server.bat
 #define DEFAULT_PORT      50551
 // ---------------------------------------------------------------------------
@@ -976,7 +976,7 @@ static void defineParams(OfxParamSetHandle ps) {
     choices(p, {"Auto", "On (input is scene linear)", "Off (input is display / Rec.709)"}, kLutAuto);
 
     // Display Mode
-    defineGroup(ps, "grpDisplay", "Display Mode", false);
+    defineGroup(ps, "grpDisplay", "Display Mode", true);
     p = defineParam(ps, kOfxParamTypeChoice, "displayMode", "Display Mode",
         "Matte Overlay: source with each object's matte tinted in its own colour (1st red, 2nd blue, 3rd green, ...); "
         "alpha is the matte. Alpha: white matte. Premultiplied: source x matte. RGB + Alpha: source with the matte "
@@ -985,7 +985,7 @@ static void defineParams(OfxParamSetHandle ps) {
     choices(p, {"Matte Overlay", "Alpha", "Premultiplied RGBA", "RGB + Alpha", "Colour Mattes (RGB)"}, kDispOverlay);
 
     // Tracking Mode
-    defineGroup(ps, "grpTracking", "Tracking Mode", false);
+    defineGroup(ps, "grpTracking", "Tracking Mode", true);
     p = defineParam(ps, kOfxParamTypeChoice, "trackingMode", "Mode",
         "Locked Init Frame: objects are added only on the Init Frame and followed through the shot; on other "
         "frames a dragged box becomes a correction key. "
@@ -1017,7 +1017,7 @@ static void defineParams(OfxParamSetHandle ps) {
     gProp->propSetInt(p, kOfxParamPropSecret, 0, 1);
 
     // Bake Tracking Cache
-    defineGroup(ps, "grpBake", "Bake Tracking Cache", false);
+    defineGroup(ps, "grpBake", "Bake Tracking Cache", true);
     p = defineParam(ps, kOfxParamTypeBoolean, "bakeEnable", "Freeze and Bake Masks to Disk (Press Play to Write)",
         "On: every frame rendered at full resolution is written to the cache folder, and a frame already there is "
         "read back instead of asking the AI (frozen: later changes do not affect it). Press play once to bake the "
@@ -1053,7 +1053,7 @@ static void defineParams(OfxParamSetHandle ps) {
         "Open the cache folder in File Explorer.", "grpBake");
 
     // Object Tools
-    defineGroup(ps, "grpTools", "Object Tools", false);
+    defineGroup(ps, "grpTools", "Object Tools", true);
     p = defineParam(ps, kOfxParamTypeBoolean, "toolSelect", "Select / Edit",
         "Click an object to select it. Drag a box (or its + handle) to move it, drag a round corner handle to "
         "resize, drag a point to move it. On a tracked frame this sets a correction key. "
@@ -1132,7 +1132,7 @@ static void defineParams(OfxParamSetHandle ps) {
     defBool(p, false);
 
     // Refiners
-    defineGroup(ps, "grpRefine", "Refiners", false);
+    defineGroup(ps, "grpRefine", "Refiners", true);
     p = defineParam(ps, kOfxParamTypeChoice, "maskOutput", "Mask Output",
         "HQ Refiner: soft, detailed edges (hair, motion blur). Coarse Mask: hard mask straight from SAM (fast).",
         "grpRefine");
