@@ -4,6 +4,7 @@
     .venv\\Scripts\\python.exe download_models.py            # the free models (about 2.9 GB)
     .venv\\Scripts\\python.exe download_models.py --sam3     # also SAM 3 (needs approved access)
     .venv\\Scripts\\python.exe download_models.py --sam31    # also the SAM 3.1 tracker (about 3.5 GB)
+    .venv\\Scripts\\python.exe download_models.py --ma2      # also the MatAnyone 2 refiner (0.15 GB)
 
 Each model is loaded once on the CPU, exactly as the server loads it, so every file the
 server needs is fetched. Running it again only checks the files; nothing downloads twice.
@@ -25,6 +26,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sam3", action="store_true", help="also download SAM 3 (needs approved access + hf auth login)")
     ap.add_argument("--sam31", action="store_true", help="also download the SAM 3.1 tracker weights (about 3.5 GB)")
+    ap.add_argument("--ma2", action="store_true", help="also download the MatAnyone 2 refiner (0.15 GB)")
     args = ap.parse_args()
 
     import transformers as tf
@@ -59,6 +61,16 @@ def main():
             hf_hub_download(repo, "LICENSE")
         todo.append(("SAM 3.1 tracker (Tracker Model = SAM 3.1)", "AEmotionStudio/sam3.1", sam31))
 
+    if args.ma2:
+        def ma2(repo):
+            import importlib.util
+            if importlib.util.find_spec("matanyone2") is None:
+                raise RuntimeError("the MatAnyone 2 code (matanyone2 package) is not installed")
+            from huggingface_hub import hf_hub_download
+            for name in ("config.json", "model.safetensors", "LICENSE"):
+                hf_hub_download(repo, name)
+        todo.append(("MatAnyone 2 refiner (Refiner Model = MatAnyone 2, optional)", "PeiqingYang/MatAnyone2", ma2))
+
     failed = []
     for what, repo, fn in todo:
         print("\n== %s\n   %s" % (what, repo), flush=True)
@@ -72,8 +84,12 @@ def main():
         print("\nAll models are ready.")
         return 0
     print("\nNot downloaded: %s" % ", ".join(sorted(set(failed))))
-    if set(failed) == {"AEmotionStudio/sam3.1"}:
-        print("The SAM 3.1 tracker is optional (Tracker Model = SAM 3.1); SAM 2.1 works without it.")
+    optional = {"AEmotionStudio/sam3.1", "PeiqingYang/MatAnyone2"}
+    if set(failed) <= optional:
+        if "AEmotionStudio/sam3.1" in failed:
+            print("The SAM 3.1 tracker is optional (Tracker Model = SAM 3.1); SAM 2.1 works without it.")
+        if "PeiqingYang/MatAnyone2" in failed:
+            print("MatAnyone 2 is optional (Refiner Model = MatAnyone 2); the ViTMatte refiners work without it.")
         return 0
     if set(failed) == {"facebook/sam3"}:
         print("SAM 3 is optional. AI MATTE works without it (it uses Grounding DINO + SAM 2.1).")

@@ -24,7 +24,7 @@ AI MATTE has two parts that work together:
 |---|---|---|
 | **The plugin** | `FreeAiMatte.ofx.bundle`, a small OFX plugin (C++) that adds the AI MATTE node | `C:\Program Files\Common Files\OFX\Plugins\` (Nuke and Resolve both read this folder) |
 | **The AI server** | A Python program that runs the AI models on your graphics card | `%USERPROFILE%\FreeAiMatte\server\` (for example `C:\Users\YourName\FreeAiMatte\server`) |
-| **The AI models** | Downloaded once from Hugging Face (about 6.4 GB; 2.9 GB without SAM 3.1) | `%USERPROFILE%\.cache\huggingface\hub\` |
+| **The AI models** | Downloaded once from Hugging Face (about 6.5 GB; 3.0 GB without SAM 3.1) | `%USERPROFILE%\.cache\huggingface\hub\` |
 
 ```
  Nuke / Resolve                           AI server (Python, on your GPU)
@@ -48,6 +48,7 @@ The AI models used:
 | SAM 2.1 (hiera-large) | Makes the mask from a box or points; tracks on GPUs where SAM 3.1 cannot run | Apache 2.0 |
 | ViTMatte Hair (Distinctions-646) | Soft edges and hair strands (default refiner) | MIT code, weights for non-commercial research |
 | ViTMatte Classic (Composition-1k) | Alternative edge refiner | MIT code, weights for non-commercial research |
+| MatAnyone 2 (optional, 0.15 GB) | Video matting of people (Refiner Model = MatAnyone 2); `SETUP.bat -NoMatAnyone2` skips it | S-Lab License 1.0: non-commercial use only |
 | SAM 3 (optional) | Newer mask and tracking model; used automatically if you have access | Meta SAM License (gated) |
 
 ---
@@ -121,7 +122,7 @@ falls back to the CPU, which works but takes minutes per frame.
 |---|---|---|
 | Windows | Windows 10 64-bit | Windows 10 / 11 64-bit |
 | System RAM | 16 GB | 32 GB or more (tracked mattes are kept in RAM: 20% of RAM by default) |
-| Free disk space | 15 GB (Python environment about 4.8 GB + models about 6.4 GB + downloads) | 25 GB on an SSD |
+| Free disk space | 15 GB (Python environment about 4.8 GB + models about 6.5 GB + downloads) | 25 GB on an SSD |
 | Python | Installed automatically by SETUP.bat (3.12) | |
 | Internet | Needed during install (about 11 GB of downloads) | |
 | Nuke | Tested: **Nuke 15.2** and **Nuke 17.1** | |
@@ -145,7 +146,7 @@ new enough driver.
 ### Step 2 - Download AI MATTE
 
 On the GitHub page click the green **Code** button > **Download ZIP** (or download
-`AIMATTE-2.1.2-win64.zip` from **Releases** on the right; both contain the same files).
+`AIMATTE-2.2.0-win64.zip` from **Releases** on the right; both contain the same files).
 Right-click the zip > **Extract All...** and extract it, for example to `C:\AIMATTE`.
 
 ```
@@ -173,7 +174,7 @@ C:\AIMATTE\
 | 3/6 | Copies the AI server to `%USERPROFILE%\FreeAiMatte\server` | seconds |
 | 4/6 | Makes a private Python environment and installs PyTorch (CUDA 12.8), transformers and OpenCV (about 5 GB) | 5 - 20 min |
 | 5/6 | Checks that PyTorch sees your GPU: prints `CUDA GPU: <your card>` | seconds |
-| 6/6 | Downloads the AI models (about 6.4 GB, including the SAM 3.1 tracker) | 5 - 20 min |
+| 6/6 | Downloads the AI models (about 6.5 GB, including the SAM 3.1 tracker and MatAnyone 2) | 5 - 20 min |
 | Plugin | Copies the plugin into `C:\Program Files\Common Files\OFX\Plugins`. Windows asks **"Do you want to allow this app to make changes?"**: click **Yes** | seconds |
 
 3. When you see **DONE**, press a key to close the window. Restart Nuke or Resolve if they
@@ -206,7 +207,7 @@ uses SAM 2.1). `SETUP.bat -NoSam31` from a Command Prompt does the same.
      minutes"*. Wait a minute and click **Test Connection** again.
    - When it is ready the message starts with **"AI server on port 50551:"** and names the
      models in use.
-   - **Version** shows `2.1.2`.
+   - **Version** shows `2.2.0`.
 4. Open **Object Tools**, tick **Add Bbox Object**, and drag a box around a person in the
    Viewer. After a moment the matte appears (red tint = object 1).
 5. Play or scrub: the object is tracked through the shot.

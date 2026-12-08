@@ -4,17 +4,20 @@
 #   -SkipModels   do not download the AI models now (they download on the first render)
 #   -Sam3         also download SAM 3 (needs approved access on Hugging Face + hf auth login)
 #   -NoSam31      do not install the SAM 3.1 tracker (Tracker Model = SAM 3.1, about 3.5 GB more)
+#   -NoMatAnyone2 do not install the optional MatAnyone 2 refiner (Refiner Model = MatAnyone 2, 0.15 GB)
 #   -InstallDir   where the server goes (default %USERPROFILE%\FreeAiMatte; the plugin looks there)
 param(
     [switch]$SkipModels,
     [switch]$Sam3,
     [switch]$NoSam31,
+    [switch]$NoMatAnyone2,
     [string]$InstallDir = (Join-Path $env:USERPROFILE 'FreeAiMatte')
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # much faster downloads in Windows PowerShell
 $root = Split-Path -Parent $PSScriptRoot
 $Sam31Commit = '31cb7e624e4fe95301b1be1d4e809111593d2e45'   # facebookresearch/sam3, tested with AI MATTE
+$Ma2Commit = '0079197acd6d16a741f71558809c06c586c579e0'     # pq-yang/MatAnyone2, tested with AI MATTE
 
 function Step($n, $text) { Write-Host ""; Write-Host "[$n/6] $text" -ForegroundColor Cyan }
 function Warn($text) { Write-Host "  WARNING: $text" -ForegroundColor Yellow }
@@ -119,6 +122,22 @@ if (-not $NoSam31) {
     }
     if ($LASTEXITCODE) { Warn 'SAM 3.1 tracker not installed (internet connection?). SAM 2.1 still works; run SETUP.bat again to retry.' }
 }
+if (-not $NoMatAnyone2) {
+    # MatAnyone 2 (optional refiner, S-Lab License 1.0: non-commercial use). --no-deps: its list pulls in
+    # demo tools (gradio, PySide6, an old huggingface_hub); the refiner needs only hydra-core and imageio.
+    # Newer hatchling cannot build its package (a file is added twice), so it builds with 1.25.0.
+    Write-Host '  MatAnyone 2 refiner code...'
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    & $venvPy -m pip install 'hatchling==1.25.0' --quiet --disable-pip-version-check 2>$null
+    if (-not $LASTEXITCODE) {
+        & $venvPy -m pip install --no-deps --no-build-isolation --quiet --disable-pip-version-check "https://github.com/pq-yang/MatAnyone2/archive/$Ma2Commit.zip" 2>$null
+    }
+    if (-not $LASTEXITCODE) {
+        & $venvPy -m pip install -r (Join-Path $srv 'requirements-ma2.txt') --quiet --disable-pip-version-check 2>$null
+    }
+    $ErrorActionPreference = $eap
+    if ($LASTEXITCODE) { Warn 'MatAnyone 2 not installed (internet connection?). The ViTMatte refiners still work; run SETUP.bat again to retry.' }
+}
 
 # 5. Check -------------------------------------------------------------------------------
 Step 5 'Checking PyTorch and the GPU'
@@ -126,7 +145,7 @@ Step 5 'Checking PyTorch and the GPU'
 if ($LASTEXITCODE) { throw 'PyTorch does not start.' }
 
 # 6. Models ------------------------------------------------------------------------------
-Step 6 ('Downloading the AI models (about {0} GB, only the first time)' -f $(if ($NoSam31) { '2.9' } else { '6.4' }))
+Step 6 ('Downloading the AI models (about {0} GB, only the first time)' -f $(if ($NoSam31) { '3.0' } else { '6.5' }))
 if ($SkipModels) {
     Ok 'Skipped: they download on the first render.'
 } else {
@@ -135,6 +154,7 @@ if ($SkipModels) {
     $dmArgs = @('-I', (Join-Path $srv 'download_models.py'))
     if ($Sam3) { $dmArgs += '--sam3' }
     if (-not $NoSam31) { $dmArgs += '--sam31' }
+    if (-not $NoMatAnyone2) { $dmArgs += '--ma2' }
     & $venvPy @dmArgs
     if ($LASTEXITCODE) { Warn 'Some models did not download. They will be fetched on the first render, or run SETUP.bat again.' }
 }

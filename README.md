@@ -4,7 +4,7 @@
 Draw a box around a person or object and AI MATTE makes a soft-edged matte with hair
 detail, tracked through the whole shot. Everything runs locally on your NVIDIA GPU.
 
-Created by **PRUDHVI** · Version **2.1.2** · [Changelog](CHANGELOG.md)
+Created by **PRUDHVI** · Version **2.2.0** · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -15,7 +15,7 @@ Created by **PRUDHVI** · Version **2.1.2** · [Changelog](CHANGELOG.md)
 - **Tracking** - objects follow their subject forwards and backwards from the Init Frame,
   with correction keys when the AI drifts.
 - **Hair and soft edges** - ViTMatte edge refiner at full resolution (up to 4096 px),
-  trained on hair-rich images.
+  trained on hair-rich images, or the optional **MatAnyone 2** video matting for people.
 - **No edge flicker** - motion-following edge stabilization, on by default.
 - **Pre and Post Processing** - levels, binarize, remove sprinkles, fill holes, edge smooth,
   shrink/grow, guided filter, feather, offset, composite with the source alpha.
@@ -93,6 +93,7 @@ in the AI cannot crash them.
 | [SAM 3.1](https://github.com/facebookresearch/sam3) ([weights](https://huggingface.co/AEmotionStudio/sam3.1)) | Tracking (default); finds objects again after they were hidden | Meta SAM License |
 | [SAM 2.1](https://huggingface.co/facebook/sam2.1-hiera-large) | Masks from boxes/points; tracking on older or 6 GB GPUs | Apache 2.0 |
 | [ViTMatte](https://github.com/hustvl/ViTMatte) (Hair / Classic) | Soft edges and hair | MIT code; weights trained on non-commercial datasets |
+| [MatAnyone 2](https://github.com/pq-yang/MatAnyone2) (optional) | Video matting of people (Refiner Model = MatAnyone 2) | S-Lab License 1.0: non-commercial use only |
 | [SAM 3](https://huggingface.co/facebook/sam3) (optional) | Newer masks and tracking, used if you have access | Meta SAM License (gated) |
 
 ## License
@@ -104,10 +105,11 @@ in the AI cannot crash them.
 - **Important for commercial work:** the ViTMatte weights were trained on the
   Distinctions-646 and Composition-1k datasets, which are licensed for non-commercial
   research. Check those terms before using mattes from the edge refiner in paid projects.
+  The optional MatAnyone 2 refiner is under the S-Lab License 1.0: non-commercial use only.
 
 ## Status
 
-Version 2.1.2 (SAM 3.1 tracking) is tested in **Nuke 15.2** and **Nuke 17.1** on
+Version 2.2.0 (SAM 3.1 tracking) is tested in **Nuke 15.2** and **Nuke 17.1** on
 Windows 10 with an **RTX 4090**. Not tested yet: DaVinci Resolve, other GPUs, SAM 3. Reports are welcome:
 open an issue with your GPU, host version and the log files from
 `%USERPROFILE%\FreeAiMatte\logs` (never attach client footage, passwords or tokens).

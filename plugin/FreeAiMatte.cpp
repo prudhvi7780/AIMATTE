@@ -60,8 +60,8 @@
 #define PLUGIN_GROUPING   "AI"
 #define PLUGIN_IDENTIFIER "org.freeaimatte.FreeAiMatte"
 #define PLUGIN_VERSION_MAJOR 0
-#define PLUGIN_VERSION_MINOR 11
-#define PLUGIN_VERSION_LABEL "2.1.2"   // shown in Help and Diagnostics > Version
+#define PLUGIN_VERSION_MINOR 12
+#define PLUGIN_VERSION_LABEL "2.2.0"   // shown in Help and Diagnostics > Version
 #define SERVER_DIR_NAME   "FreeAiMatte"   // %USERPROFILE%\<this>\server\start_server.bat
 #define DEFAULT_PORT      50551
 // ---------------------------------------------------------------------------
@@ -1139,8 +1139,11 @@ static void defineParams(OfxParamSetHandle ps) {
     choices(p, {"HQ Refiner", "Coarse Mask"}, 0);
     p = defineParam(ps, kOfxParamTypeChoice, "refinerModel", "Refiner Model",
         "ViTMatte Hair: trained on hair-rich images, keeps hair strands and fine detail (recommended). "
-        "ViTMatte Classic: the original weights, smoother and simpler edges.", "grpRefine");
-    choices(p, {"ViTMatte Hair (Distinctions-646)", "ViTMatte Classic (Composition-1k)"}, 0);
+        "ViTMatte Classic: the original weights, smoother and simpler edges. "
+        "MatAnyone 2 (optional): video matting made for people; while tracking it follows the shot frame by "
+        "frame from the Init Frame, for steadier hair and motion blur. Non-commercial license.", "grpRefine");
+    choices(p, {"ViTMatte Hair (Distinctions-646)", "ViTMatte Classic (Composition-1k)",
+                "MatAnyone 2 (video, people)"}, 0);
     p = defineParam(ps, kOfxParamTypeChoice, "refineAt", "Refine At",
         "Full Resolution: the edge refiner reads the source pixels (up to 4096 px), for the finest hair and soft "
         "edges. Working Size: faster, but less edge detail on footage larger than Working Size.", "grpRefine");
@@ -1331,7 +1334,7 @@ static void defineParams(OfxParamSetHandle ps) {
     // License
     defineGroup(ps, "grpLicense", "License", false);
     p = defineParam(ps, kOfxParamTypeString, "licenseText", "License", nullptr, "grpLicense");
-    guideText(p, "AI MATTE " PLUGIN_VERSION_LABEL " is free. Created by PRUDHVI.\n\nAI models it uses, each under its own license:\n  SAM 3.1 tracker (Meta) - SAM License\n  SAM 2.1 (Meta) - Apache 2.0\n  SAM 3 (Meta) - SAM License (only if installed)\n  Grounding DINO - Apache 2.0\n  ViTMatte edge refiner - code MIT; its weights were trained on Distinctions-646\n      and Composition-1k, which are for non-commercial research only.\n  OpenFX headers - BSD 3-Clause\nBecause of the ViTMatte weights, use AI MATTE for non-commercial work unless the\nedge refiner is retrained. Full notices: Open License Folder.");
+    guideText(p, "AI MATTE " PLUGIN_VERSION_LABEL " is free. Created by PRUDHVI.\n\nAI models it uses, each under its own license:\n  SAM 3.1 tracker (Meta) - SAM License\n  SAM 2.1 (Meta) - Apache 2.0\n  SAM 3 (Meta) - SAM License (only if installed)\n  Grounding DINO - Apache 2.0\n  ViTMatte edge refiner - code MIT; its weights were trained on Distinctions-646\n      and Composition-1k, which are for non-commercial research only.\n  MatAnyone 2 refiner (optional) - S-Lab License 1.0: non-commercial use only.\n  OpenFX headers - BSD 3-Clause\nBecause of the ViTMatte and MatAnyone 2 licenses, use AI MATTE for non-commercial work\nunless the edge refiner is retrained. Full notices: Open License Folder.");
     defineParam(ps, kOfxParamTypePushButton, "openLicenses", "Open License Folder",
         "Open the folder with the third-party license notices.", "grpLicense");
 
@@ -1352,7 +1355,7 @@ static void defineParams(OfxParamSetHandle ps) {
     p = defineParam(ps, kOfxParamTypeString, "guide06", "6. Display Mode and colours", nullptr, "grpGuide");
     guideText(p, "Matte Overlay - the picture tinted with each object's colour: 1 red, 2 blue, 3 green,\n    then yellow, magenta, cyan, orange, purple. The 4th value of Mask Overlay Color\n    (UI Appearance) sets the strength.\nAlpha - white matte on black.\nPremultiplied RGBA - picture x matte.\nRGB + Alpha - the picture with the matte in alpha.\nColour Mattes (RGB) - each object's matte in its colour. Up to three objects sit in\n    R, B and G, so a Shuffle pulls out one object.");
     p = defineParam(ps, kOfxParamTypeString, "guide07", "7. Refiners", nullptr, "grpGuide");
-    guideText(p, "Mask Output - HQ Refiner (soft edges: hair, motion blur) or Coarse Mask (hard, fast).\nRefine At - Full Resolution: the refiner reads the source pixels (best hair and detail).\n    Working Size: faster, softer detail on 4K footage.\nShow Trimap - white = sure object, grey = edge band the refiner solves, black = background.\nRefiner Model - ViTMatte Hair (default) keeps hair strands; Classic gives simpler edges.\nTrimap Erode / Dilate - how far the edge band reaches inside / outside the object.\n    The refiner only finds hair inside the band: raise Dilate for big hair and motion blur.\nTrimap Pre-Blur - smooths a jagged mask before the trimap is built.");
+    guideText(p, "Mask Output - HQ Refiner (soft edges: hair, motion blur) or Coarse Mask (hard, fast).\nRefine At - Full Resolution: the refiner reads the source pixels (best hair and detail).\n    Working Size: faster, softer detail on 4K footage.\nShow Trimap - white = sure object, grey = edge band the refiner solves, black = background.\nRefiner Model - ViTMatte Hair (default) keeps hair strands; Classic gives simpler edges.\n    MatAnyone 2 (optional, people): video matting that follows the shot from the Init Frame,\n    for steadier hair and motion blur. Non-commercial license.\nTrimap Erode / Dilate - how far the edge band reaches inside / outside the object.\n    The refiner only finds hair inside the band: raise Dilate for big hair and motion blur.\nTrimap Pre-Blur - smooths a jagged mask before the trimap is built.");
     p = defineParam(ps, kOfxParamTypeString, "guide08", "8. Tracking Options", nullptr, "grpGuide");
     guideText(p, "Tracking uses SAM 3.1: it finds objects again after they were fully hidden (RTX 30 series\n    or newer, 8 GB+; on older or 6 GB GPUs the server uses SAM 2.1 by itself).\nCrop Mode - Union: tight crops around the selected objects only; objects close together\n    share a crop (recommended). The dashed AI CROP outline shows what the AI reads.\n    Per Object: one crop each (objects far apart). Off: the whole frame.\nCrop Padding % - room around the objects. Raise it for fast motion.\nCrop Stabilize % - steadier crop.  Crop Aspect Limit - how long and thin the crop may be.\nEdge Padding - extra pixels around the crop.\nEnrich First Frame - start tracking from the refined matte (keeps thin parts).\nAuto Fit BBox to Mask - on tracked frames the box hugs the matte; off: it keeps the\n    size you drew. On the Init Frame the box always stays as you drew it.\nRe-assign Object on Drag - moving a box on the Init Frame clears its refine points.");
     p = defineParam(ps, kOfxParamTypeString, "guide09", "9. Edge Stabilization", nullptr, "grpGuide");
@@ -2035,7 +2038,8 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
                 "\"refine_size\":%d,\"guided_radius\":%.3f,\"guided_eps\":%.6f,\"debug\":%s,\"refiner\":\"%s\"}",
                 binThr, sprinkles * rs[0] * rs[1], holes * rs[0] * rs[1], edgeSmooth * rs[0],
                 refineAt == 0 ? static_cast<int>(std::lround(4096 * rs[0])) : 0, guidedR * rs[0], guidedEps,
-                detailed ? "true" : "false", refinerModel == 1 ? "comp" : "hair");
+                detailed ? "true" : "false",
+                refinerModel == 2 ? "matanyone2" : refinerModel == 1 ? "comp" : "hair");
 
         // A tracking session is everything that shapes the masks, except visibility and edge settings.
         uint64_t sess = fnv1a(promptObjs.data(), promptObjs.size());

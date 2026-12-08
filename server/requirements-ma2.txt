@@ -1,0 +1,4 @@
+# MatAnyone 2 refiner (Refiner Model = MatAnyone 2). setup_server.ps1 installs the matanyone2 package
+# itself with --no-deps (its own list pulls in demo tools), then these libraries.
+hydra-core>=1.3.2
+imageio

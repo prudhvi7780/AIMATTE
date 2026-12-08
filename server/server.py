@@ -10,6 +10,7 @@ Listens on 127.0.0.1 only. One request per TCP connection (see plugin/FreeAiMatt
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gc
 import hashlib
 import json
@@ -68,6 +69,12 @@ class TrackSession:
         self.last = {1: init, -1: init}
         self.warm = None                     # frame whose finished matte edge stabilization asked for
         self.corr: dict = {}                 # frame -> {object id: box (working-size px)}: correction keys
+        # MatAnyone 2 refiner (Refiner Model = MatAnyone 2): one video-matting stream per direction from
+        # the init frame, the init frame's picture + mask that start them, and the mattes made so far.
+        self.ma2: dict[int, dict] = {}       # direction -> {"proc": InferenceCore, "last": frame}
+        self.ma2_init = None                 # (working-size RGB, mask) of the init frame
+        self.ma2_alpha: dict[int, bytes] = {}  # frame -> 8-bit PNG matte (working size)
+        self.ma2_sig = None                  # settings the streams were started with
 
 
 # GPU memory the AI may use (set in main); SAM 3.1 + the edge refiner did not fit in 4 GB on the
@@ -98,6 +105,8 @@ class Models:
         self._trk = self._trk_proc = None
         self._vm = self._vm_proc = None
         self._vm_id = None
+        self._ma2 = None
+        self._ma2_ok: bool | None = None
         self._dino = self._dino_proc = None
         self._sam2 = self._sam2_proc = None
         self._vid = self._vid_proc = None
@@ -153,6 +162,77 @@ class Models:
 
     def matte_for(self, p) -> str:
         return self.MATTES.get(str(p.get("refiner", "")), self.matte_id)
+
+    # -- MatAnyone 2 (Refiner Model = MatAnyone 2) -------------------------
+    # Video matting of people from a first-frame mask (S-Lab License 1.0: non-commercial use).
+    MA2_REPO = "PeiqingYang/MatAnyone2"
+    MA2_WARMUP = 11      # first-frame passes, as in MatAnyone 2's own process_video (1 + 10 warm-up frames)
+    MA2_KEYS = ("working_size", "bin_threshold", "remove_sprinkles", "fill_holes", "edge_smooth",
+                "mask_grow", "shrink_grow")   # settings that change the mask MatAnyone 2 starts from
+
+    def ma2_available(self) -> bool:
+        if self._ma2_ok is None:
+            import importlib.util
+            self._ma2_ok = importlib.util.find_spec("matanyone2") is not None
+            if not self._ma2_ok:
+                log.warning("MatAnyone 2 is not installed (run SETUP.bat again): using ViTMatte Hair instead.")
+        return self._ma2_ok
+
+    def use_ma2(self, p) -> bool:
+        return str(p.get("refiner", "")) == "matanyone2" and bool(p.get("refine", True)) and self.ma2_available()
+
+    def matanyone2(self):
+        if self._ma2 is None:
+            from matanyone2 import MatAnyone2
+            t = time.time()
+            log.info("Loading MatAnyone 2 from %s ...", self.MA2_REPO)
+            self._ma2 = MatAnyone2.from_pretrained(self.MA2_REPO).to(self.device).eval()
+            log.info("MatAnyone 2 ready in %.1fs", time.time() - t)
+        return self._ma2
+
+    def _ma2_stream(self):
+        from matanyone2 import InferenceCore
+        net = self.matanyone2()
+        return InferenceCore(net, cfg=net.cfg, device=self.device)
+
+    def _ma2_frame(self, proc, rgb: np.ndarray, mask: np.ndarray | None = None) -> np.ndarray:
+        """One MatAnyone 2 step on a working-size RGB frame. With `mask` the stream starts here
+        (the mask, then the warm-up passes on the same frame); without, it follows from memory."""
+        # Its memory grows with the frame: inside the default 6 GB (next to SAM 3.1) it works at up to
+        # 720 px on the short side, with 10 GB or more (--max-vram-gb) at up to 1080 px.
+        H, W = rgb.shape[:2]
+        side = 1080 if GPU_LIMIT_GB is None or GPU_LIMIT_GB >= 10 else 720
+        k = min(1.0, side / min(H, W))
+        if k < 1.0:
+            size = (max(16, round(W * k)), max(16, round(H * k)))
+            rgb = cv2.resize(rgb, size, interpolation=cv2.INTER_AREA)
+            if mask is not None:
+                mask = cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_LINEAR)
+        img = torch.from_numpy(np.ascontiguousarray(rgb)).to(self.device).permute(2, 0, 1).float() / 255.0
+        cuda = str(self.device).startswith("cuda")
+        amp = torch.autocast("cuda", dtype=torch.float16) if cuda else contextlib.nullcontext()
+        with torch.inference_mode(), amp:
+            if mask is not None:
+                # MatAnyone 2 takes the mask in 0..255, like the PNG masks its own tools read.
+                m = torch.from_numpy(np.where(mask > 0.5, 255.0, 0.0).astype(np.float32)).to(self.device)
+                proc.step(img, m, objects=[1])
+                for _ in range(self.MA2_WARMUP):
+                    prob = proc.step(img, first_frame_pred=True)
+            else:
+                prob = proc.step(img)
+            a = proc.output_prob_to_mask(prob).float().clamp(0, 1)
+        a = np.ascontiguousarray(a.cpu().numpy(), dtype=np.float32)
+        if a.shape != (H, W):
+            a = cv2.resize(a, (W, H), interpolation=cv2.INTER_LINEAR)
+        return a
+
+    def _ma2_single(self, small: np.ndarray, pre: np.ndarray) -> np.ndarray:
+        """No tracking (a single frame): start a stream on this frame alone."""
+        proc = self._ma2_stream()
+        try:
+            return self._ma2_frame(proc, small, pre)
+        finally:
+            del proc
 
     def dino(self):
         if self._dino is None:
@@ -606,7 +686,7 @@ class Models:
         b = mp - a * mi
         return np.clip(mean(a) * guide + mean(b), 0.0, 1.0).astype(np.float32)
 
-    def _finish(self, img, small, coarse, p, planes, s, label_masks=None):
+    def _finish(self, img, small, coarse, p, planes, s, label_masks=None, ma2=None):
         """Coarse mask (working size) -> pre processing -> trimap -> ViTMatte -> post -> full-size alpha.
 
         The edge refiner works on the source pixels (up to refine_size on the long side), not on the
@@ -635,6 +715,18 @@ class Models:
         trimap = self.make_trimap(rpre, erode, dilate, bool(p.get("preblur", False)))
         if not (rpre > 0.5).any():
             alpha = np.zeros(rpre.shape, np.float32)
+        elif self.use_ma2(p):
+            # MatAnyone 2 makes the matte. The object SAM tracks keeps it in place: inside the trimap's
+            # white it stays 1, and it fades out 3x Trimap Dilate outside the object (wider than the
+            # band: its loose hair reaches further), so it cannot drift onto other people.
+            a2 = ma2 if ma2 is not None and ma2.shape == small.shape[:2] else self._ma2_single(small, pre)
+            if a2.shape != trimap.shape:
+                a2 = cv2.resize(a2, (trimap.shape[1], trimap.shape[0]), interpolation=cv2.INTER_LINEAR)
+            reach = max(3 * dilate, int(round(0.02 * max(trimap.shape))))
+            hard = (rpre > 0.5).astype(np.uint8)
+            near = cv2.dilate(hard, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1,) * 2))
+            keep = cv2.GaussianBlur(near.astype(np.float32), (0, 0), max(1.0, reach / 4.0))
+            alpha = np.where(trimap == 255, 1.0, a2 * keep).astype(np.float32)
         elif p.get("refine", True):
             alpha = self.refine_trimap(rimg, trimap, self.matte_for(p))
         else:
@@ -733,6 +825,10 @@ class Models:
 
         visible = {str(ob.get("id", i)) for i, ob in enumerate(p.get("objects", [])) if ob.get("visible", True)}
         visible.add("mp")
+        if self.use_ma2(p):
+            need = self._ma2_track(sess, f, small, p, visible, s)
+            if need is not None:
+                return "need", need
         fkey = hashlib.sha1(json.dumps([{k: p.get(k) for k in self.FINISH_KEYS}, sorted(visible),
                                         sorted(planes)], sort_keys=True).encode()).hexdigest()
         if p.get("step"):
@@ -804,6 +900,11 @@ class Models:
             if prev_crops.get(gi):
                 g.crop[d] = list(prev_crops[gi])
         sess.last[d] = first - d
+        # MatAnyone 2 cannot step back: that side starts again from the init frame.
+        if d in sess.ma2:
+            del sess.ma2[d]
+            for fr in [fr for fr in sess.ma2_alpha if (fr - sess.init) * d > 0]:
+                del sess.ma2_alpha[fr]
 
     @staticmethod
     def _forget(vs, idx):
@@ -831,6 +932,7 @@ class Models:
         def used():
             n = sum(len(v) for ss in self._tracks.values() for fr in ss.frames.values()
                     for v in fr["masks"].values())
+            n += sum(len(v) for ss in self._tracks.values() for v in ss.ma2_alpha.values())
             return n + sum(e[0].nbytes + (e[1].nbytes if e[1] is not None else 0) +
                            (e[2].nbytes if e[2] is not None else 0) for e in self._alpha_cache.values())
 
@@ -849,6 +951,7 @@ class Models:
                 break
             if fr not in keep:
                 del sess.frames[fr]
+                sess.ma2_alpha.pop(fr, None)
 
     def _unstabilized(self, sess, f, img, small, planes, s, p, visible, fkey):
         """Finished matte of a tracked frame (cached): (alpha f16, trimap, labels, small RGB thumbnail)."""
@@ -858,7 +961,11 @@ class Models:
             self._alpha_cache.move_to_end(ck)
             return hit
         coarse, label_masks = self._coarse_from_record(sess.frames[f], small.shape[:2], p, visible)
-        alpha, tri, lab = self._finish(img, small, coarse, p, planes, s, label_masks)
+        ma2 = None
+        if self.use_ma2(p) and f in sess.ma2_alpha:
+            ma2 = cv2.imdecode(np.frombuffer(sess.ma2_alpha[f], np.uint8), cv2.IMREAD_GRAYSCALE)
+            ma2 = ma2.astype(np.float32) / 255.0
+        alpha, tri, lab = self._finish(img, small, coarse, p, planes, s, label_masks, ma2=ma2)
         g = small  # colour thumbnail: a change of hue at equal brightness is still motion
         k = 1.0  # full working size: fine hair must be visible to the motion estimate
         if k < 1.0:
@@ -904,6 +1011,59 @@ class Models:
         moved = cv2.remap(prev_alpha, fx, fy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
         w = (0.85 * strength) * cv2.resize(conf, (W, H), interpolation=cv2.INTER_LINEAR)
         return np.ascontiguousarray(cur * (1.0 - w) + moved * w, dtype=np.float32)
+
+    def _ma2_track(self, sess, f, small, p, visible, s):
+        """Refiner Model = MatAnyone 2 while tracking: its streams start from the init frame's mask and
+        follow the frames in order, one stream per direction. Returns a frame that must come first, or
+        None when frame f has its MatAnyone 2 matte."""
+        sig = json.dumps([sorted(visible), {k: p.get(k) for k in self.MA2_KEYS}], sort_keys=True)
+        if sess.ma2_sig != sig:        # other objects shown, or the starting mask changed: start again
+            sess.ma2, sess.ma2_init, sess.ma2_alpha, sess.ma2_sig = {}, None, {}, sig
+        if f in sess.ma2_alpha:
+            return None
+        init = sess.init
+        if sess.ma2_init is None:
+            if f != init:
+                return init
+            coarse, _ = self._coarse_from_record(sess.frames[init], small.shape[:2], p, visible)
+            sess.ma2_init = (small.copy(), self._premask(coarse, p, s))
+
+        def start(d):
+            proc = self._ma2_stream()
+            a = self._ma2_frame(proc, *sess.ma2_init)
+            sess.ma2[d] = {"proc": proc, "last": init}
+            for fr in [fr for fr in sess.ma2_alpha if (fr - init) * d > 0]:
+                del sess.ma2_alpha[fr]
+            return a
+
+        if f == init:
+            a = start(1) if 1 not in sess.ma2 else self._ma2_frame(self._ma2_stream(), *sess.ma2_init)
+            self._ma2_store(sess, f, a)
+            return None
+        d = 1 if f > init else -1
+        st = sess.ma2.get(d)
+        if st is None:
+            start(d)
+            st = sess.ma2[d]
+        nxt = st["last"] + d
+        if (f - nxt) * d > 0:          # frames in between first, in order
+            return nxt
+        if f != nxt:                   # behind the stream (its matte was dropped): restart this side
+            log.info("track %s: MatAnyone 2 restarts from the init frame (%s side)", sess.key[:8],
+                     "forward" if d > 0 else "backward")
+            start(d)
+            if f != init + d:
+                return init + d
+        a = self._ma2_frame(sess.ma2[d]["proc"], small)
+        sess.ma2[d]["last"] = f
+        self._ma2_store(sess, f, a)
+        return None
+
+    @staticmethod
+    def _ma2_store(sess, f, a):
+        ok, png = cv2.imencode(".png", (np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8))
+        if ok:
+            sess.ma2_alpha[f] = png.tobytes()
 
     @staticmethod
     def _coarse_from_record(fr, shape, p, visible):

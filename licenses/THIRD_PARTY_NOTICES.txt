@@ -32,6 +32,14 @@ ViTMatte  - downloaded by the server
   whose images are licensed for non-commercial research. Check those terms before
   using mattes from this refiner commercially.
 
+MatAnyone 2 (optional Refiner Model)  - installed and downloaded by SETUP
+  S-Lab License 1.0, Copyright 2023 S-Lab (Nanyang Technological University).
+  Use and redistribution for NON-COMMERCIAL purposes only; for commercial use contact
+  the authors (see MatAnyone2_LICENSE.txt in this folder).
+  Code: the "matanyone2" Python package, https://github.com/pq-yang/MatAnyone2
+        (commit 0079197acd6d16a741f71558809c06c586c579e0)
+  Weights: https://huggingface.co/PeiqingYang/MatAnyone2  (LICENSE file in that repository)
+
 Grounding DINO  - downloaded by the server (used when SAM 3 is not available)
   Apache License 2.0, Copyright (c) IDEA Research
   https://huggingface.co/IDEA-Research/grounding-dino-base

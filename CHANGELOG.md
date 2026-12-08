@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.2.0 - MatAnyone 2 refiner (optional)
+
+- **Refiner Model = MatAnyone 2** (new, optional): video matting made for people
+  (MatAnyone 2, CVPR 2026). While tracking it starts from the objects' mask on the Init
+  Frame and follows the shot frame by frame in both directions, so hair strands and motion
+  blur stay steady. Inside the trimap's white the matte stays solid, and it fades out at
+  3x Trimap Dilate around the tracked object, so it cannot spread onto other people.
+  Jumping ahead in the timeline first works through the frames in between (as tracking does);
+  after a correction key it starts again from the Init Frame. On a single frame (no tracking)
+  it works on that frame alone. Post Processing and Edge Stabilization work as before.
+- GPU memory: about 1 GB more. Within the default 6 GB it works at up to 720 px on the
+  short side (1080 px with `--max-vram-gb 10` or more in start_server.bat).
+- SETUP installs it (0.15 GB); `SETUP.bat -NoMatAnyone2` skips it. Without it the node
+  uses ViTMatte Hair.
+- License: MatAnyone 2 is under the S-Lab License 1.0, **non-commercial use only**
+  (see licenses\MatAnyone2_LICENSE.txt). The ViTMatte refiners are unchanged.
+- Update from 2.1.x: extract the new zip and double-click SETUP.bat, then restart Nuke.
+
+Tested: tracking 30 frames at 1280x720 (0.8 s per frame with SAM 3.1) and 1920x1080
+(2.2 s per frame, peak 4.8 GB of GPU memory) on an RTX 4090; the matte matches MatAnyone 2
+run on its own within 0.1 %; jumping to the last frame gives the same mattes as playing.
+
 ## 2.1.2 - SETUP works on a fresh computer, panel groups open
 
 - Fixed: on a computer without an earlier AI MATTE install, SETUP.bat stopped at

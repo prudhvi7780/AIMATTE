@@ -103,6 +103,14 @@ Both can be animated.
   plates this gives smooth edges instead of a hard, stepped edge.
 - **Refiner Model = ViTMatte Hair** (default): finds hair strands that the Classic
   model turns into a plain edge.
+- **Refiner Model = MatAnyone 2** (optional, made for people): video matting. While
+  tracking it starts from the objects' mask on the Init Frame and follows the shot frame
+  by frame, so hair and motion blur stay steady from frame to frame. Inside the trimap's
+  white the matte stays solid; it fades out at 3x Trimap Dilate around the object, so it
+  cannot spread onto other people. Jumping ahead in the timeline makes it work through
+  the frames in between first (like tracking). Within the default 6 GB of GPU memory it
+  works at up to 720 px on the short side (1080 px with `--max-vram-gb 10` or more).
+  License: S-Lab License 1.0, non-commercial use only.
 - **Trimap Erode 15 / Dilate 40** (defaults, source pixels): the refiner only works
   inside this band. The rough mask often already covers the inner hair, so the band
   reaches in as well as out. Raise Dilate for big or curly hair and motion blur.
@@ -174,7 +182,7 @@ Groups in the panel, top to bottom (all closed except Input Color):
 | | Feather, Mask Offset X / Y, Invert | Blur, move or flip the matte |
 | Edge Stabilization | Stabilize Edges Over Time, Strength, Motion Sensitivity | Less edge flicker (see Edge Stabilization) |
 | Memory and Undo | Tracked Mask RAM, Undo Steps, Undo, Redo | RAM for tracked mattes; undo history |
-| Help and Diagnostics | Version, Open Documentation, Open Logs Folder, Detailed Logging, Server Port, Test Connection | Version 2.1.2; this manual; `%USERPROFILE%\FreeAiMatte\logs` (plugin.log, server.log) |
+| Help and Diagnostics | Version, Open Documentation, Open Logs Folder, Detailed Logging, Server Port, Test Connection | Version 2.2.0; this manual; `%USERPROFILE%\FreeAiMatte\logs` (plugin.log, server.log) |
 | License | License text, Open License Folder | Models used and their licenses |
 
 ## Where files are
