@@ -145,6 +145,22 @@ class Models:
             log.info("SAM 3 (points) ready in %.1fs", time.time() - t)
         return self._trk, self._trk_proc
 
+    HAIR_MATTE = "comp"     # refiner for the hair pass: keeps background out of see-through hair best
+    def hair_net(self):
+        """The hair pass's ViTMatte, kept loaded next to the main refiner (no reload per frame)."""
+        mid = self.MATTES[self.HAIR_MATTE]
+        if self._vm is not None and self._vm_id == mid:
+            return self._vm, self._vm_proc
+        if getattr(self, "_hair_vm_id", None) != mid:
+            from transformers import VitMatteForImageMatting, VitMatteImageProcessor
+            t = time.time()
+            log.info("Loading hair-pass ViTMatte from %s ...", mid)
+            self._hair_vm = (VitMatteForImageMatting.from_pretrained(mid).to(self.device).eval(),
+                             VitMatteImageProcessor.from_pretrained(mid))
+            self._hair_vm_id = mid
+            log.info("Hair-pass ViTMatte ready in %.1fs", time.time() - t)
+        return self._hair_vm
+
     def vitmatte(self, matte_id=None):
         mid = matte_id or self.matte_id
         if self._vm is None or self._vm_id != mid:
@@ -519,11 +535,32 @@ class Models:
 
     HAIR_DENSITY = 0.3   # share of the edge band the first pass found soft = hair there
 
+    def _face_mask(self, img: np.ndarray) -> np.ndarray:
+        """Faces in the picture (text detection "face" on a 1024 px copy). Never fails the matte."""
+        h, w = img.shape[:2]
+        k = min(1.0, 1024.0 / max(h, w))
+        try:
+            small = img if k >= 1.0 else cv2.resize(img, (max(1, round(w * k)), max(1, round(h * k))),
+                                                     interpolation=cv2.INTER_AREA)
+            with torch.inference_mode():
+                m = self.mask_text(np.ascontiguousarray(small), "face", 0.35, 0)
+            if m.shape != (h, w):
+                m = cv2.resize(m.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+            return m > 0.5
+        except Exception as e:
+            log.warning("hair pass: face check skipped (%s)", type(e).__name__)
+            return np.zeros((h, w), bool)
+
     def _hair_pass(self, img, hardmask, trimap, alpha, erode, dilate, r, matte_id=None):
-        """Second refiner pass for hair. The AI's mask runs round the outside of loose hair, so with the
-        normal band the gaps between curls stay solid white and strands past the band are cut off.
-        Where the first pass found much soft edge (hair, not a clean edge), the band is made wider
-        (3x Trimap Erode inward, 2x Trimap Dilate outward) and that part is solved again."""
+        """Second refiner pass for hair. The AI's mask runs round the outside of loose hair and often
+        takes in the background seen through it, so with the normal band the hair mass stays solid
+        white (background details inside it included) and strands past the band are cut off.
+        Where the first pass found much soft edge (hair, not a clean edge), everything but a deep
+        core of the object becomes unknown (the core: 7% of the picture size, at least 3x Trimap
+        Erode, in from the mask's edge), the band reaches 1.5x Trimap Dilate outward, and that part
+        is solved again from the picture twice: at full size (sharp strands) and at half size (each
+        tile sees twice as much around a strand, which tells hair from background far better).
+        The full-size strands are kept only where the half-size pass also sees hair."""
         band = (trimap == 128).astype(np.float32)
         if not band.any():
             return alpha
@@ -531,21 +568,41 @@ class Models:
         sig = max(4.0, 25.0 * r)
         bb = cv2.GaussianBlur(band, (0, 0), sig)
         dens = cv2.GaussianBlur(soft.astype(np.float32), (0, 0), sig) / np.maximum(bb, 1e-3)
-        zone = ((dens > self.HAIR_DENSITY) & (bb > 0.05)).astype(np.uint8)
-        if not zone.any():
+        seed = ((dens > self.HAIR_DENSITY) & (bb > 0.05)).astype(np.uint8)
+        if not seed.any():
             return alpha
-        e2, d2 = max(3 * erode, erode + 2), max(2 * dilate, dilate + 2)
-        disk = lambda k: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))
-        zone = cv2.dilate(zone, disk(d2)) > 0
+        core = max(3 * erode, int(round(0.07 * max(img.shape[:2]))))
+        out = max(dilate + dilate // 2, dilate + 2)
+        # Round grow / shrink by distance (a large round kernel takes seconds per frame).
+        dist = lambda m: cv2.distanceTransform((m == 0).astype(np.uint8), cv2.DIST_L2, 5)
         hard = (hardmask > 0.5).astype(np.uint8)
-        wide = (cv2.dilate(hard, disk(d2)) > 0) & (cv2.erode(hard, disk(e2)) == 0)
-        grow = zone & wide & (trimap != 128)
+        # The hair area spreads along the edge too: where the AI mask took in background (a fence post
+        # behind the hair) the first pass saw a clean edge there, not hair.
+        zone = (dist(seed) <= core) & (dist(hard) <= out) & (dist(1 - hard) <= core)
+        # A face is never see-through: hair (bangs) along a face's edge would otherwise open the face up
+        # too, and against a busy background the refiner can make skin half transparent.
+        keep = self._face_mask(img) & (trimap == 255)
+        zone &= ~keep
+        grow = zone & (trimap != 128)
         if not grow.any():
             return alpha
         tri2 = trimap.copy()
         tri2[grow] = 128
-        a2 = self.refine_trimap(img, tri2, matte_id)
-        return np.where(zone, a2, alpha).astype(np.float32)
+        net = self.hair_net()
+        a2 = self.refine_trimap(img, tri2, net=net)
+        h, w = tri2.shape
+        if max(h, w) >= 2 * self.refine_tile:
+            hs = (max(1, w // 2), max(1, h // 2))
+            ah = self.refine_trimap(cv2.resize(img, hs, interpolation=cv2.INTER_AREA),
+                                    cv2.resize(tri2, hs, interpolation=cv2.INTER_NEAREST), net=net)
+            ah = cv2.resize(ah, (w, h), interpolation=cv2.INTER_LINEAR)
+            # x2 and a 7 px reach: a thin strand is fainter at half size, background is near 0 there.
+            cap = np.clip(2.0 * cv2.dilate(ah, np.ones((7, 7), np.uint8)), 0.0, 1.0)
+            a2 = np.minimum(a2, cap)
+        a2 = np.where(keep, alpha, a2)
+        # Blend into the first pass over a soft seam so the hair area has no edge of its own.
+        wz = cv2.GaussianBlur(zone.astype(np.float32), (0, 0), max(2.0, out / 3.0))
+        return (a2 * wz + alpha * (1.0 - wz)).astype(np.float32)
 
     @staticmethod
     def make_trimap(mask: np.ndarray, erode: int, dilate: int, preblur: bool) -> np.ndarray:
@@ -563,13 +620,13 @@ class Models:
     def refine(self, img: np.ndarray, mask: np.ndarray, edge: int) -> np.ndarray:
         return self.refine_trimap(img, self.make_trimap(mask, edge, edge, False))
 
-    def refine_trimap(self, img: np.ndarray, trimap: np.ndarray, matte_id=None) -> np.ndarray:
+    def refine_trimap(self, img: np.ndarray, trimap: np.ndarray, matte_id=None, net=None) -> np.ndarray:
         """ViTMatte on the uncertain edge band only, in fixed-size tiles.
 
         Whole-frame ViTMatte needs memory that grows much faster than the frame
         (a 4K frame asked for ~75 GB), which spills into system RAM and freezes the PC.
         """
-        model, proc = self.vitmatte(matte_id)
+        model, proc = net if net is not None else self.vitmatte(matte_id)
         alpha = (trimap == 255).astype(np.float32)
         unknown = trimap == 128
         ys, xs = np.nonzero(unknown)
