@@ -35,8 +35,6 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <functional>
 #include <locale>
 #include <map>
 #include <mutex>
@@ -62,7 +60,7 @@
 #define PLUGIN_GROUPING   "AI"
 #define PLUGIN_IDENTIFIER "org.freeaimatte.FreeAiMatte"
 #define PLUGIN_VERSION_MAJOR 0
-#define PLUGIN_VERSION_MINOR 15
+#define PLUGIN_VERSION_MINOR 16
 #define PLUGIN_VERSION_LABEL "2.3.0"   // shown in Help and Diagnostics > Version
 #define SERVER_DIR_NAME   "FreeAiMatte"   // %USERPROFILE%\<this>\server\start_server.bat
 #define DEFAULT_PORT      50551
@@ -71,7 +69,6 @@
 #define CLIP_MASK_PROMPT  "MaskPrompt"
 #define CLIP_DIRECT       "RefinerDirect"
 #define CLIP_DETAIL       "DetailMask"
-#define CLIP_CK_HINT      "CKHint"   // CorridorKey tab: hint matte
 
 static OfxHost*               gHost     = nullptr;
 static OfxPropertySuiteV1*    gProp     = nullptr;
@@ -207,33 +204,6 @@ enum DragKind { kDragNone = 0, kDragNewBox, kDragMove, kDragCorner, kDragPoint }
 
 struct TrackedBox { int id = 0; bool valid = false; double x0 = 0, y0 = 0, x1 = 0, y1 = 0; };
 
-// CorridorKey tab: one job per node (see corridorkey_tab.inc).
-enum CkState { kCkIdle = 0, kCkArmed = 1, kCkRunning = 2 };  // Armed: Run pressed, the next render caches the plate
-
-struct CkJob {
-    std::mutex  m;
-    int         state = kCkIdle;
-    // settings taken when Run was pressed
-    int         first = 1, last = 1, next = 1, hintMode = 0, hintChannel = 0, lowVram = 0, window = 0;
-    double      hintQuality = 0.95, despill = 0.5, fps = 24.0;
-    bool        linearIn = true;
-    std::string cache, backend, python, ffmpeg;
-    int         canvas[4] = {0, 0, 0, 0};  // plate size (the first cached frame)
-    // progress, shown in Status by the UI timer
-    std::string status;
-    bool        statusDirty = false, finished = false, cancel = false, failed = false, success = false;
-    bool        keepStart = false;
-    int         keyedFirst = 1, keyedCount = 0;
-    HANDLE      proc = nullptr;
-    std::thread worker;
-    UINT_PTR    timer = 0;
-    // last key frame read from disk (render)
-    std::mutex   readLock;
-    std::wstring readPath;
-    int          readRefresh = -1, readW = 0, readH = 0;
-    std::vector<float> readRgba;
-};
-
 struct InstanceData {
     std::mutex             lock;     // render cache
     uint64_t               cacheKey = 0;
@@ -262,8 +232,6 @@ struct InstanceData {
     std::map<int, std::vector<std::array<double, 4>>> crops;  // frame -> AI crop windows (canonical)
     int                    trackLo = 0, trackHi = 0;
     bool                   haveRange = false;
-
-    CkJob                  ck;  // CorridorKey tab
 };
 
 // ---------------------------------------------------------------- utilities
@@ -1001,17 +969,6 @@ static void defineParams(OfxParamSetHandle ps) {
     gProp->propSetInt(p, kOfxParamPropAnimates, 0, 0);
     gProp->propSetInt(p, kOfxParamPropSecret, 0, 1);
 
-    // Use AI MATTE (this tab) / Use CorridorKey (CorridorKey tab): what the node outputs. One is always on.
-    p = defineParam(ps, kOfxParamTypeBoolean, "useAiMatte", "Use AI MATTE",
-        "On: this node outputs the AI MATTE result. Off: it outputs the CorridorKey key (Use CorridorKey on the "
-        "CorridorKey tab, for green / blue screens).", "grpMain");
-    gProp->propSetInt(p, kOfxParamPropDefault, 0, 1);
-    gProp->propSetInt(p, kOfxParamPropAnimates, 0, 0);
-    // What the node outputs (0 AI MATTE, 1 CorridorKey): set by the two checkboxes, hidden.
-    p = defineParam(ps, kOfxParamTypeChoice, "engine", "Output", nullptr, "grpMain");
-    choices(p, {"AI MATTE", "CorridorKey"}, 0);
-    gProp->propSetInt(p, kOfxParamPropSecret, 0, 1);
-
     // Input Color
     defineGroup(ps, "grpInput", "Input Color", true);
     p = defineParam(ps, kOfxParamTypeChoice, "applyLut", "Apply sRGB LUT",
@@ -1382,153 +1339,6 @@ static void defineParams(OfxParamSetHandle ps) {
     defineParam(ps, kOfxParamTypePushButton, "openLicenses", "Open License Folder",
         "Open the folder with the third-party license notices.", "grpLicense");
 
-    // CorridorKey (its own tab in Nuke): CorridorKey 2.0 green / blue screen keyer with its own controls,
-    // laid out like the CorridorKey node for Nuke.
-    {
-        auto noNewLine = [](OfxPropertySetHandle q) { gProp->propSetInt(q, "OfxParamPropLayoutHint", 0, 2); };
-        auto noEval = [](OfxPropertySetHandle q) {
-            gProp->propSetInt(q, kOfxParamPropAnimates, 0, 0);
-            gProp->propSetInt(q, kOfxParamPropEvaluateOnChange, 0, 0);
-        };
-        auto heading = [&](const char* name, const char* text) {  // a line of text (section title)
-            OfxPropertySetHandle q = defineParam(ps, kOfxParamTypeString, name, "", nullptr, "grpCK");
-            gProp->propSetString(q, kOfxParamPropStringMode, 0, kOfxParamStringIsLabel);
-            gProp->propSetString(q, kOfxParamPropDefault, 0, text);
-            gProp->propSetInt(q, kOfxParamPropPersistant, 0, 0);
-            noEval(q);
-        };
-        p = defineParam(ps, kOfxParamTypeGroup, "grpCK", "CorridorKey", nullptr);
-        gProp->propSetInt(p, kOfxParamPropGroupOpen, 0, 1);
-        gProp->propSetInt(p, "FnOfxParamPropGroupIsTab", 0, 1);
-        heading("ckAbout", "<b>CorridorKey 2.0</b> &nbsp; AI green/blue screen keyer");
-        p = defineParam(ps, kOfxParamTypeBoolean, "useCorridorKey", "Use CorridorKey",
-            "On: this node outputs the CorridorKey key (green / blue screens). Off: it outputs AI MATTE "
-            "(Use AI MATTE on the AI MATTE tab).", "grpCK");
-        gProp->propSetInt(p, kOfxParamPropDefault, 0, 0);
-        gProp->propSetInt(p, kOfxParamPropAnimates, 0, 0);
-        p = defineParam(ps, kOfxParamTypeString, "ckCacheDir", "cache folder",
-            "Where the plate frames and the key are stored - one folder per node. Required - Run will not start "
-            "until a folder is set.", "grpCK");
-        gProp->propSetString(p, kOfxParamPropStringMode, 0, kOfxParamStringIsDirectoryPath);
-        noEval(p);
-        noNewLine(p);
-        defineParam(ps, kOfxParamTypePushButton, "ckOpenCache", "open", "Open the cache folder.", "grpCK");
-        p = defineParam(ps, kOfxParamTypePushButton, "ckRun", "  Run CorridorKey  ",
-            "Caches the plate (and hint) in the cache folder, then keys the whole frame range in the background. "
-            "Keep the Viewer on this node while the plate is cached.", "grpCK");
-        noNewLine(p);
-        p = defineParam(ps, kOfxParamTypePushButton, "ckCancel", "Cancel", "Stop the running CorridorKey job.", "grpCK");
-        noNewLine(p);
-        defineParam(ps, kOfxParamTypePushButton, "ckReload", "Reload result",
-            "Read the key in the cache folder again (also a key made earlier, e.g. by the CorridorKey node).", "grpCK");
-        p = defineParam(ps, kOfxParamTypeString, "ckStatus", "status", "What CorridorKey is doing.", "grpCK");
-        gProp->propSetString(p, kOfxParamPropStringMode, 0, kOfxParamStringIsSingleLine);
-        gProp->propSetString(p, kOfxParamPropDefault, 0, "not keyed yet - set a cache folder, then press Run CorridorKey");
-        noEval(p);
-
-        heading("ckDivRange", "<b>frame range</b>");
-        p = defineParam(ps, kOfxParamTypeInteger, "ckFirst", "first", "First frame to key.", "grpCK");
-        rangeI(p, 1, -1000000, 1000000, 0, 1000);
-        gProp->propSetInt(p, kOfxParamPropEvaluateOnChange, 0, 0);
-        noNewLine(p);
-        p = defineParam(ps, kOfxParamTypeInteger, "ckLast", "last", "Last frame to key.", "grpCK");
-        rangeI(p, 100, -1000000, 1000000, 0, 1000);
-        gProp->propSetInt(p, kOfxParamPropEvaluateOnChange, 0, 0);
-        noNewLine(p);
-        defineParam(ps, kOfxParamTypePushButton, "ckFromInput", "from input",
-            "Use the plate's frame range (set by itself when a plate is first connected).", "grpCK");
-
-        heading("ckDivHint", "<b>hint</b> (optional CK Hint input)");
-        p = defineParam(ps, kOfxParamTypeChoice, "ckHintMode", "hint",
-            "A matte on the CK Hint input that tells the model what to keep: white = subject, black = remove. "
-            "first frame only: one matte on the first frame, the model follows the subject. every frame: an "
-            "animated roto / garbage matte.", "grpCK");
-        choices(p, {"none (model picks subject)", "first frame only", "every frame"}, 0);
-        gProp->propSetInt(p, kOfxParamPropEvaluateOnChange, 0, 0);
-        noNewLine(p);
-        p = defineParam(ps, kOfxParamTypeChoice, "ckHintChannel", "channel", "Which channel of the CK Hint input holds the matte.", "grpCK");
-        choices(p, {"alpha", "red"}, 0);
-        gProp->propSetInt(p, kOfxParamPropEvaluateOnChange, 0, 0);
-        p = defineParam(ps, kOfxParamTypeDouble, "ckHintQuality", "hint quality",
-            "How much the model trusts the hint. 0.95 clean roto/matte, 0.75 rough automatic matte, 0.5 or less "
-            "loose garbage matte.", "grpCK");
-        rangeD(p, 0.95, 0.0, 1.0, 0.0, 1.0);
-        gProp->propSetInt(p, kOfxParamPropEvaluateOnChange, 0, 0);
-
-        heading("ckDivOut", "<b>output</b>");
-        p = defineParam(ps, kOfxParamTypeDouble, "ckDespill", "despill",
-            "Despill strength baked in when the key runs (0 = raw model foreground). Re-run after changing.", "grpCK");
-        rangeD(p, 0.5, 0.0, 1.0, 0.0, 1.0);
-        gProp->propSetInt(p, kOfxParamPropEvaluateOnChange, 0, 0);
-        p = defineParam(ps, kOfxParamTypeChoice, "ckOutput", "output",
-            "premultiplied FG, straight FG, matte only, or plate + alpha (your original plate with the new alpha - "
-            "best for highlights / HDR). Changes at once, no re-run.", "grpCK");
-        choices(p, {"premultiplied FG", "straight FG", "matte only", "plate + alpha"}, 0);
-        p = defineParam(ps, kOfxParamTypeInteger, "ckKeyStart", "key starts at",
-            "The frame where the first keyed frame is shown. Set to the start of the keyed range after every run; "
-            "change it to slide the key earlier/later. 'reset' puts it back.", "grpCK");
-        rangeI(p, 1, -1000000, 1000000, 0, 1000);
-        noNewLine(p);
-        defineParam(ps, kOfxParamTypePushButton, "ckKeyStartReset", "reset", "key starts at = the keyed range's first frame.", "grpCK");
-        p = defineParam(ps, kOfxParamTypeDouble, "ckClipBlack", "clip black",
-            "Live: alpha below this becomes 0 (cleans background noise). No re-run needed.", "grpCK");
-        rangeD(p, 0.0, 0.0, 0.5, 0.0, 0.5);
-        p = defineParam(ps, kOfxParamTypeDouble, "ckClipWhite", "clip white",
-            "Live: alpha above this becomes 1 (fills core holes). No re-run needed.", "grpCK");
-        rangeD(p, 1.0, 0.5, 1.0, 0.5, 1.0);
-
-        heading("ckDivAdv", "<b>advanced</b>");
-        p = defineParam(ps, kOfxParamTypeChoice, "ckMemory", "GPU memory",
-            "auto picks the temporal window from free VRAM. Use low VRAM if you get CUDA out of memory.", "grpCK");
-        choices(p, {"auto", "low VRAM"}, 0);
-        gProp->propSetInt(p, kOfxParamPropEvaluateOnChange, 0, 0);
-        noNewLine(p);
-        p = defineParam(ps, kOfxParamTypeInteger, "ckWindow", "window",
-            "Temporal window in frames (0 = automatic). Smaller uses less VRAM.", "grpCK");
-        rangeI(p, 0, 0, 10000, 0, 64);
-        gProp->propSetInt(p, kOfxParamPropEvaluateOnChange, 0, 0);
-
-        // Hidden: the CorridorKey install (found by itself), the keyed range on disk, and a counter that makes
-        // the host render again.
-        p = defineParam(ps, kOfxParamTypeString, "ckBackend", "CorridorKey folder", nullptr, "grpCK");
-        gProp->propSetString(p, kOfxParamPropStringMode, 0, kOfxParamStringIsDirectoryPath);
-        gProp->propSetInt(p, kOfxParamPropSecret, 0, 1);
-        noEval(p);
-        for (const char* hidden : {"ckCount", "ckKeyedFirst", "ckRefresh", "ckRangeSet"}) {
-            p = defineParam(ps, kOfxParamTypeInteger, hidden, hidden, "Internal (CorridorKey tab).", "grpCK");
-            rangeI(p, 0, -1000000, 1 << 30, 0, 100);
-            gProp->propSetInt(p, kOfxParamPropSecret, 0, 1);
-            if (!std::strcmp(hidden, "ckKeyedFirst") || !std::strcmp(hidden, "ckRangeSet"))
-                gProp->propSetInt(p, kOfxParamPropEvaluateOnChange, 0, 0);
-        }
-
-        // How to use (its own tab, like the CorridorKey node)
-        p = defineParam(ps, kOfxParamTypeGroup, "grpCKHelp", "How to use", nullptr);
-        gProp->propSetInt(p, kOfxParamPropGroupOpen, 0, 1);
-        gProp->propSetInt(p, "FnOfxParamPropGroupIsTab", 0, 1);
-        p = defineParam(ps, kOfxParamTypeString, "ckGuide", "CorridorKey 2.0", nullptr, "grpCKHelp");
-        guideText(p, "AI green / blue screen keyer by Corridor Digital, run from its own install.\n"
-            "Use CorridorKey (top of the CorridorKey tab) - on: this node outputs the CorridorKey key.\n"
-            "    Use AI MATTE (top of the AI MATTE tab) - on: it outputs AI MATTE. One is always on.\n"
-            "1. Plate - the green / blue screen plate goes into the Source input.\n"
-            "2. cache folder - where the plate frames and the key are saved (one folder per node).\n"
-            "3. frame range - first / last (set from the plate when it is connected; from input sets\n"
-            "    it again). The whole range is keyed together (that keeps it stable).\n"
-            "4. Press Run CorridorKey with the Viewer on this node: the plate is cached first\n"
-            "    (status counts the frames), then the key runs in the background. When it is done the\n"
-            "    key shows by itself. Reload result reads the cache folder again.\n"
-            "5. hint (optional) - connect a rough Roto to the CK Hint input: white = keep, black = remove.\n"
-            "    first frame only: one matte, the model follows the subject; every frame: animated roto.\n"
-            "    hint quality: 0.95 clean roto, 0.75 rough matte, 0.5 loose garbage matte.\n"
-            "6. output - premultiplied FG, straight FG, matte only, or plate + alpha; clip black /\n"
-            "    clip white tighten the matte; these change at once. despill is baked in: run again.\n"
-            "    key starts at - the frame the key begins (set by itself); reset puts it back.\n"
-            "7. advanced - GPU memory: low VRAM if you get CUDA out of memory. window: frames keyed\n"
-            "    together (0 = auto).\n"
-            "The keyed EXRs are in <cache folder>\\out\\plate_cutout_exr (read them with a Read node).\n"
-            "CorridorKey 2.0 is by Corridor Digital, under its own license (Corridor Key Licence).");
-    }
-
     // User Guide (its own tab in Nuke, a closed group elsewhere)
     p = defineParam(ps, kOfxParamTypeGroup, "grpGuide", "User Guide", nullptr);
     gProp->propSetInt(p, kOfxParamPropGroupOpen, 0, 1);
@@ -1795,8 +1605,6 @@ static OfxStatus describeInContext(OfxImageEffectHandle effect) {
                    "A mask (alpha) sent straight to the edge refiner, skipping object detection.");
     defineMaskClip(effect, CLIP_DETAIL, "Detail Mask",
                    "A Roto around an area (alpha): only the details inside it are matted and output.");
-    defineMaskClip(effect, CLIP_CK_HINT, "CK Hint",
-                   "CorridorKey tab: a rough matte that tells CorridorKey what to keep.");
 
     gEffect->clipDefine(effect, kOfxImageEffectOutputClipName, &clip);
     gProp->propSetString(clip, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
@@ -1810,12 +1618,8 @@ static OfxStatus describeInContext(OfxImageEffectHandle effect) {
     OfxPropertySetHandle props;
     gEffect->getPropertySet(effect, &props);
     gProp->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 0, "displayMode");
-    gProp->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 1, "engine");
-    gProp->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 2, "ckOutput");
     return kOfxStatOK;
 }
-
-static void ckShutdown(OfxImageEffectHandle effect, InstanceData* inst);
 
 static OfxStatus createInstance(OfxImageEffectHandle effect) {
     OfxPropertySetHandle props;
@@ -1828,7 +1632,6 @@ static OfxStatus createInstance(OfxImageEffectHandle effect) {
 }
 
 static OfxStatus destroyInstance(OfxImageEffectHandle effect) {
-    if (InstanceData* inst = getInstance(effect)) ckShutdown(effect, inst);
     delete getInstance(effect);
     return kOfxStatOK;
 }
@@ -1838,7 +1641,6 @@ static OfxStatus getClipPreferences(OfxImageEffectHandle effect, OfxPropertySetH
     gEffect->getParamSet(effect, &ps);
     int mode = getInt(ps, "displayMode", kDispOverlay);
     bool straight = mode == kDispStraight || mode == kDispOverlay;
-    if (getInt(ps, "engine") == 1) straight = getInt(ps, "ckOutput") != 0;  // CorridorKey: only premultiplied FG is premultiplied
     gProp->propSetString(outArgs, kOfxImageEffectPropPreMultiplication, 0,
                          straight ? kOfxImageUnPreMultiplied : kOfxImagePreMultiplied);
     return kOfxStatOK;
@@ -1852,28 +1654,11 @@ static std::string pingServer(int port) {
     return err.empty() ? "AI server on port " + std::to_string(port) + ": " + msg : err;
 }
 
-#include "corridorkey_tab.inc"
-
 static OfxStatus instanceChanged(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs) {
     char* type = nullptr; char* name = nullptr; char* reason = nullptr;
     gProp->propGetString(inArgs, kOfxPropType, 0, &type);
     gProp->propGetString(inArgs, kOfxPropName, 0, &name);
     gProp->propGetString(inArgs, kOfxPropChangeReason, 0, &reason);
-    // CorridorKey tab: the first plate connected to Source sets First / Last (once per node).
-    if (type && name && !std::strcmp(type, kOfxTypeClip) && !std::strcmp(name, kOfxImageEffectSimpleSourceClipName)) {
-        OfxParamSetHandle cps;
-        gEffect->getParamSet(effect, &cps);
-        OfxImageClipHandle clip; OfxPropertySetHandle cp;
-        double fr[2] = {0, -1};
-        if (!getInt(cps, "ckRangeSet") && clipConnected(effect, kOfxImageEffectSimpleSourceClipName) &&
-            gEffect->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, &cp) == kOfxStatOK &&
-            gProp->propGetDoubleN(cp, kOfxImageEffectPropFrameRange, 2, fr) == kOfxStatOK && fr[1] >= fr[0]) {
-            ckSetParamInt(cps, "ckFirst", static_cast<int>(std::lround(fr[0])));
-            ckSetParamInt(cps, "ckLast", static_cast<int>(std::lround(fr[1])));
-            ckSetParamInt(cps, "ckRangeSet", 1);
-        }
-        return kOfxStatReplyDefault;
-    }
     if (!type || !name || std::strcmp(type, kOfxTypeParameter) != 0) return kOfxStatReplyDefault;
     const bool user = reason && !std::strcmp(reason, kOfxChangeUserEdited);
     if (user) clearError(effect);  // a changed setting gets a fresh render, without an old message
@@ -1883,43 +1668,6 @@ static OfxStatus instanceChanged(OfxImageEffectHandle effect, OfxPropertySetHand
     gEffect->getParamSet(effect, &ps);
     InstanceData* inst = getInstance(effect);
     const std::string n(name);
-
-    // CorridorKey tab
-    if (n == "useAiMatte" || n == "useCorridorKey") {  // one of the two is always on
-        if (!user) return kOfxStatOK;
-        const bool on = getInt(ps, n.c_str()) != 0;
-        const int engine = (n == "useCorridorKey") == on ? 1 : 0;
-        ckSetParamInt(ps, n == "useAiMatte" ? "useCorridorKey" : "useAiMatte", on ? 0 : 1);
-        ckSetParamInt(ps, "engine", engine);
-        return kOfxStatOK;
-    }
-    if (n.rfind("ck", 0) == 0 && inst) {
-        if (n == "ckRun") { ckRun(effect, inst, ps); return kOfxStatOK; }
-        if (n == "ckCancel") { ckCancel(effect, inst); return kOfxStatOK; }
-        if (n == "ckReload") { ckReload(effect, inst, ps); return kOfxStatOK; }
-        if (n == "ckOpenCache") {
-            const std::string folder = ckNorm(getStr(ps, "ckCacheDir"));
-            if (folder.empty()) { showMessage(effect, kCkCacheRequired); return kOfxStatOK; }
-            if (!ensureFolder(folder)) { showMessage(effect, "Can't create the cache folder:\n" + folder); return kOfxStatOK; }
-            ShellExecuteW(nullptr, L"open", widen(folder).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            return kOfxStatOK;
-        }
-        if (n == "ckFromInput") {
-            OfxImageClipHandle clip; OfxPropertySetHandle cp;
-            double fr[2] = {0, -1};
-            if (gEffect->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, &cp) == kOfxStatOK)
-                gProp->propGetDoubleN(cp, kOfxImageEffectPropFrameRange, 2, fr);
-            if (!clipConnected(effect, kOfxImageEffectSimpleSourceClipName) || fr[1] < fr[0]) {
-                showMessage(effect, "Connect a plate to the Source input first.");
-                return kOfxStatOK;
-            }
-            ckSetParamInt(ps, "ckFirst", static_cast<int>(std::lround(fr[0])));
-            ckSetParamInt(ps, "ckLast", static_cast<int>(std::lround(fr[1])));
-            return kOfxStatOK;
-        }
-        if (n == "ckKeyStartReset") { ckSetParamInt(ps, "ckKeyStart", getInt(ps, "ckKeyedFirst", 1)); return kOfxStatOK; }
-        return kOfxStatOK;
-    }
 
     // The four tools behave like radio buttons.
     for (const char* tool : kToolParams) {
@@ -2026,24 +1774,14 @@ static OfxStatus getFramesNeeded(OfxImageEffectHandle effect, OfxPropertySetHand
     gProp->propGetDouble(inArgs, kOfxPropTime, 0, &t);
     OfxParamSetHandle ps;
     gEffect->getParamSet(effect, &ps);
-    // CorridorKey Run: the next render caches the plate (and hint) frames of the whole range.
-    bool ck = false;
-    double ckRange[2] = {t, t};
-    if (InstanceData* inst = getInstance(effect)) {
-        std::lock_guard<std::mutex> g(inst->ck.m);
-        if (inst->ck.state == kCkArmed) { ck = true; ckRange[0] = inst->ck.next; ckRange[1] = inst->ck.last; }
-    }
-    const bool track = getInt(ps, "engine") == 0 && getInt(ps, "trackingMode", kTrackLocked) != kTrackNone;
-    if (!track && !ck) return kOfxStatReplyDefault;
-    const double init = track ? getInt(ps, "initFrame", 1) : t;
+    if (getInt(ps, "trackingMode", kTrackLocked) == kTrackNone) return kOfxStatReplyDefault;
+    const double init = getInt(ps, "initFrame", 1);
     const double range[2] = {std::min(init, t), std::max(init, t)};
     const double here[2] = {t, t};
-    const double srcRange[2] = {ck ? std::min(range[0], ckRange[0]) : range[0], ck ? std::max(range[1], ckRange[1]) : range[1]};
-    gProp->propSetDoubleN(outArgs, "OfxImageClipPropFrameRange_" kOfxImageEffectSimpleSourceClipName, 2, srcRange);
+    gProp->propSetDoubleN(outArgs, "OfxImageClipPropFrameRange_" kOfxImageEffectSimpleSourceClipName, 2, range);
     gProp->propSetDoubleN(outArgs, "OfxImageClipPropFrameRange_" CLIP_MASK_PROMPT, 2, range);
     gProp->propSetDoubleN(outArgs, "OfxImageClipPropFrameRange_" CLIP_DIRECT, 2, here);
     gProp->propSetDoubleN(outArgs, "OfxImageClipPropFrameRange_" CLIP_DETAIL, 2, here);
-    gProp->propSetDoubleN(outArgs, "OfxImageClipPropFrameRange_" CLIP_CK_HINT, 2, ck ? ckRange : here);
     return kOfxStatOK;
 }
 
@@ -2147,12 +1885,6 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
     const int x1 = src.bounds[0], y1 = src.bounds[1], x2 = src.bounds[2], y2 = src.bounds[3];
     const int W = x2 - x1, H = y2 - y1;
     if (W <= 0 || H <= 0) return kOfxStatOK;
-
-    // CorridorKey tab: after Run, this render caches the plate; Use CorridorKey on shows its key.
-    if (InstanceData* ckInst = getInstance(effect)) {
-        const std::string ckMsg = ckCacheStep(effect, ckInst, rs);
-        if (getInt(ps, "engine") == 1) return ckWriteOutput(effect, ckInst, ps, t, rw, src, dst, linearIn, ckMsg);
-    }
 
     // Canonical point -> pixel coords in the sent image (origin top-left).
     auto toImage = [&](double cx, double cy, double& ix, double& iy) {

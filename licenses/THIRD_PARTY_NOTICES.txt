@@ -40,11 +40,6 @@ MatAnyone 2 (optional Refiner Model)  - installed and downloaded by SETUP
         (commit 0079197acd6d16a741f71558809c06c586c579e0)
   Weights: https://huggingface.co/PeiqingYang/MatAnyone2  (LICENSE file in that repository)
 
-CorridorKey 2.0 (CorridorKey tab)  - NOT included: runs from the user's own install
-  By Corridor Digital / Zachary Harris, under the Corridor Key Licence of that install.
-  AI MATTE only starts its infer.py and reads the key it writes.
-  https://github.com/nikopueringer/CorridorKey2.0
-
 Grounding DINO  - downloaded by the server (used when SAM 3 is not available)
   Apache License 2.0, Copyright (c) IDEA Research
   https://huggingface.co/IDEA-Research/grounding-dino-base

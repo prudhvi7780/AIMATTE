@@ -1,27 +1,13 @@
 # Changelog
 
-## 2.3.0 - Detail Mask input and CorridorKey tab
+## 2.3.0 - Detail Mask input
 
 - **Detail Mask input** (new): connect a Roto around an area (hair, a hand...) and only the
   details inside it are matted and output, black outside. Inside it the edge refiner solves
   every pixel from the picture, so hair strands come out instead of the rough AI mask. Works
   with ViTMatte and MatAnyone 2, with or without tracking; with no object picked it mattes
   that area on its own. An edited Roto is never served from the tracking cache.
-- **CorridorKey tab** (new): CorridorKey 2.0 (Corridor Digital's green / blue screen keyer)
-  in the same node, on its own tab with its own controls - the same steps and settings as
-  the CorridorKey node for Nuke, laid out the same way: cache folder, Run CorridorKey /
-  Cancel / Reload result, status, frame range (first, last, from input), hint (new CK Hint
-  input), hint quality, despill, output (premultiplied FG, straight FG, matte only, plate +
-  alpha), key starts at, clip black / white, GPU memory, window, and a How to use tab.
-  CorridorKey is not included: it runs from your own CorridorKey 2.0 install (found by
-  itself: CORRIDORKEY_BACKEND, the CorridorKey node's settings, or `%USERPROFILE%\CorridorKey2.0`).
-- **Use AI MATTE** (top of the AI MATTE tab) and **Use CorridorKey** (top of the CorridorKey
-  tab) pick what the node outputs; ticking one unticks the other.
-- The node's tabs are now **AI MATTE** (the old Controls tab, same controls), **CorridorKey**,
-  **How to use** and **User Guide**.
-- Not in the CorridorKey tab (a plugin can't do these): Create Read + Switch (the keyed EXRs
-  are in `<cache folder>\out\plate_cutout_exr`), in/out (the Viewer's in/out points) and
-  model colour (the plate is converted with the sRGB curve, like the rest of AI MATTE).
+- The Controls tab is now named **AI MATTE** (same controls).
 
 ## 2.2.0 - MatAnyone 2 refiner (optional)
 
