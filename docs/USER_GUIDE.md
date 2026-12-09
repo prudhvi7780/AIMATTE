@@ -126,12 +126,13 @@ stays soft in the output.
 ### CorridorKey tab
 
 The second tab runs **CorridorKey 2.0** (Corridor Digital's green / blue screen keyer) from
-its own install, with the same steps and settings as the CorridorKey node for Nuke.
-**Node Output** (top of the AI MATTE tab and of the CorridorKey tab) picks what the node
-shows: the AI MATTE result or the CorridorKey key. Each keeps its own controls.
+its own install, with the same controls and layout as the CorridorKey node for Nuke.
+**Use AI MATTE** (top of the AI MATTE tab) and **Use CorridorKey** (top of the CorridorKey
+tab) pick what the node outputs: ticking one unticks the other. Each tab keeps its own
+controls. The How to use tab explains the CorridorKey tab.
 
 1. Plate into the Source input; set a **Cache Folder** (one per node).
-2. **Frame Range** First / Last (set from the plate when it is connected; From Input sets it again).
+2. **frame range** first / last (set from the plate when it is connected; from input sets it again).
 3. **Run CorridorKey** with the Viewer on this node: the plate is cached first (Status counts
    the frames), then the whole range is keyed in the background; the key shows by itself
    when it is done. **Reload Result** reads the Cache Folder again.
@@ -139,9 +140,8 @@ shows: the AI MATTE result or the CorridorKey key. Each keeps its own controls.
    frame; Hint Quality 0.95 clean roto, 0.75 rough, 0.5 loose garbage matte.
 5. **Output**: premultiplied FG, straight FG, matte only, plate + alpha; Clip Black / White;
    Key Starts At. Despill is baked in (run again after changing it).
-6. **Advanced**: GPU Memory (low VRAM), Window, CorridorKey Folder (only if it is not found:
-   it uses CORRIDORKEY_BACKEND, the CorridorKey Nuke plugin's settings, or
-   `%USERPROFILE%\CorridorKey2.0`).
+6. **advanced**: GPU memory (low VRAM), window. The CorridorKey install is found by itself:
+   CORRIDORKEY_BACKEND, the CorridorKey Nuke plugin's settings, or `%USERPROFILE%\CorridorKey2.0`.
 
 CorridorKey is not part of AI MATTE: install it separately; it is under its own license.
 
@@ -176,7 +176,7 @@ To re-bake after changing objects or settings, untick Freeze, or delete the file
 
 ### User Guide tab
 
-The node has three tabs: **AI MATTE** (its controls), **CorridorKey** and **User Guide**. The User Guide tab explains
+The node has four tabs: **AI MATTE** (its controls), **CorridorKey**, **How to use** (for the CorridorKey tab) and **User Guide**. The User Guide tab explains
 every part of the interface and ends with the credits: *AI MATTE, created by
 PRUDHVI*.
 
@@ -187,7 +187,7 @@ Groups in the panel, top to bottom (all closed except Input Color):
 | Group | Control | Meaning |
 |---|---|---|
 | Inputs | Source / Mask Prompt / Refiner Direct / Detail Mask / CK Hint | Mask Prompt: a rough mask whose shape picks the object. Refiner Direct: a mask sent straight to the edge refiner. Detail Mask: only the details inside it are output. CK Hint: CorridorKey tab hint |
-| Node Output | AI MATTE / CorridorKey | What the node outputs (also on the CorridorKey tab) |
+| Use AI MATTE | On / off | On: the node outputs AI MATTE. Off: it outputs CorridorKey (Use CorridorKey on the CorridorKey tab) |
 | Input Color | Apply sRGB LUT | Auto (linear in Nuke/Fusion/Natron, display in Resolve), On, Off |
 | Display Mode | Display Mode | Matte Overlay (solid object colours over the picture), Alpha, Premultiplied RGBA, RGB + Alpha, Colour Mattes (RGB) |
 | Tracking Mode | Mode, Init Frame, Go to Init Frame | Locked / Dynamic / No Init Frame / Manual (see Tracking) |

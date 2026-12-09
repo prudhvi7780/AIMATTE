@@ -9,17 +9,19 @@
   that area on its own. An edited Roto is never served from the tracking cache.
 - **CorridorKey tab** (new): CorridorKey 2.0 (Corridor Digital's green / blue screen keyer)
   in the same node, on its own tab with its own controls - the same steps and settings as
-  the CorridorKey node for Nuke: Cache Folder, Run / Cancel / Reload Result, Status, Frame
-  Range, Hint (new CK Hint input), Despill, Output (premultiplied FG, straight FG, matte
-  only, plate + alpha), Key Starts At, Clip Black / White, GPU Memory, Window.
-  **Node Output** (on both tabs) switches the node between the AI MATTE result and the
-  CorridorKey key. CorridorKey is not included: it runs from your own CorridorKey 2.0
-  install (found by itself, or set CorridorKey Folder).
-- The node's tabs are now **AI MATTE** (the old Controls tab, same controls), **CorridorKey**
-  and **User Guide**.
-- Not in the CorridorKey tab: Create Read + Switch (the keyed EXRs are in
-  `<Cache Folder>\out\plate_cutout_exr`) and Model Colour (the plate is converted with the
-  sRGB curve, like the rest of AI MATTE).
+  the CorridorKey node for Nuke, laid out the same way: cache folder, Run CorridorKey /
+  Cancel / Reload result, status, frame range (first, last, from input), hint (new CK Hint
+  input), hint quality, despill, output (premultiplied FG, straight FG, matte only, plate +
+  alpha), key starts at, clip black / white, GPU memory, window, and a How to use tab.
+  CorridorKey is not included: it runs from your own CorridorKey 2.0 install (found by
+  itself: CORRIDORKEY_BACKEND, the CorridorKey node's settings, or `%USERPROFILE%\CorridorKey2.0`).
+- **Use AI MATTE** (top of the AI MATTE tab) and **Use CorridorKey** (top of the CorridorKey
+  tab) pick what the node outputs; ticking one unticks the other.
+- The node's tabs are now **AI MATTE** (the old Controls tab, same controls), **CorridorKey**,
+  **How to use** and **User Guide**.
+- Not in the CorridorKey tab (a plugin can't do these): Create Read + Switch (the keyed EXRs
+  are in `<cache folder>\out\plate_cutout_exr`), in/out (the Viewer's in/out points) and
+  model colour (the plate is converted with the sRGB curve, like the rest of AI MATTE).
 
 ## 2.2.0 - MatAnyone 2 refiner (optional)
 

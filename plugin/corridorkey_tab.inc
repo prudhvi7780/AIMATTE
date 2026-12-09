@@ -2,7 +2,7 @@
 // CorridorKey 2.0 (Corridor Digital) keys green and blue screens. It runs from its own install, in its own
 // Python, like the CorridorKey 2.0 node for Nuke: Run writes the plate (and the CK Hint matte) to EXR files in
 // the Cache Folder, infer.py keys the whole range in the background, and the key is read back from the Cache
-// Folder. Node Output picks what this node shows: the AI MATTE result or the CorridorKey key.
+// Folder. Use AI MATTE / Use CorridorKey pick what this node shows: the AI MATTE result or the CorridorKey key.
 // Included by FreeAiMatte.cpp (needs its helpers); CkJob is declared there, before InstanceData.
 
 static const char* kCkCacheRequired =
@@ -535,8 +535,8 @@ static void ckRun(OfxImageEffectHandle effect, InstanceData* inst, OfxParamSetHa
     if (paths.backend.empty() || paths.python.empty()) {
         showMessage(effect, "CorridorKey 2.0 not found" +
                                 std::string(paths.backend.empty() ? "." : " (no Python environment in " + paths.backend + ").") +
-                                "\n\nSet CorridorKey Folder (CorridorKey tab > Advanced) to the CorridorKey2.0 folder "
-                                "that contains infer.py.");
+                                "\n\nInstall CorridorKey 2.0 (with its CorridorKey node for Nuke), or set the "
+                                "CORRIDORKEY_BACKEND environment variable to the CorridorKey2.0 folder that contains infer.py.");
         return;
     }
     if (!clipConnected(effect, kOfxImageEffectSimpleSourceClipName)) {
@@ -639,8 +639,8 @@ static void ckReload(OfxImageEffectHandle effect, InstanceData* inst, OfxParamSe
     }
     const CkPaths paths = ckFindBackend(getStr(ps, "ckBackend"));
     if (paths.python.empty()) {
-        showMessage(effect, "CorridorKey 2.0 not found: its Python reads the key back. Set CorridorKey Folder "
-                            "(CorridorKey tab > Advanced).");
+        showMessage(effect, "CorridorKey 2.0 not found: its Python reads the key back. Install CorridorKey 2.0, "
+                            "or set the CORRIDORKEY_BACKEND environment variable to its folder.");
         return;
     }
     if (job.worker.joinable()) job.worker.join();
@@ -756,7 +756,7 @@ static std::string ckCacheStep(OfxImageEffectHandle effect, InstanceData* inst, 
     return "";
 }
 
-// Node Output = CorridorKey: the key for frame t from the Cache Folder, like the CorridorKey node's output.
+// Use CorridorKey on: the key for frame t from the Cache Folder, like the CorridorKey node's output.
 static OfxStatus ckWriteOutput(OfxImageEffectHandle effect, InstanceData* inst, OfxParamSetHandle ps, OfxTime t,
                                const int rw[4], const ImageRef& src, const ImageRef& dst, bool linearIn,
                                const std::string& cacheMsg) {

@@ -18,7 +18,7 @@ Created by **PRUDHVI** · Version **2.3.0** · [Changelog](CHANGELOG.md)
   trained on hair-rich images, or the optional **MatAnyone 2** video matting for people.
 - **Detail Mask** - connect a Roto: only the details inside it are matted and output.
 - **CorridorKey tab** - the CorridorKey 2.0 green / blue screen keyer in the same node, with
-  its own controls; Node Output switches between AI MATTE and CorridorKey (needs your own
+  its own controls; Use AI MATTE / Use CorridorKey pick which one the node outputs (needs your own
   CorridorKey 2.0 install).
 - **No edge flicker** - motion-following edge stabilization, on by default.
 - **Pre and Post Processing** - levels, binarize, remove sprinkles, fill holes, edge smooth,
