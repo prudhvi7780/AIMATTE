@@ -115,6 +115,36 @@ Both can be animated.
   inside this band. The rough mask often already covers the inner hair, so the band
   reaches in as well as out. Raise Dilate for big or curly hair and motion blur.
 
+### Detail Mask
+
+Connect a Roto (alpha) to the **Detail Mask** input: only the area inside it is matted and
+output, black outside. Inside the Roto the edge refiner solves every pixel from the picture,
+so hair strands come out instead of the rough AI mask. Works with every Refiner Model, with
+or without tracking; with no object picked it mattes that area on its own. A soft Roto edge
+stays soft in the output.
+
+### CorridorKey tab
+
+The second tab runs **CorridorKey 2.0** (Corridor Digital's green / blue screen keyer) from
+its own install, with the same steps and settings as the CorridorKey node for Nuke.
+**Node Output** (top of the AI MATTE tab and of the CorridorKey tab) picks what the node
+shows: the AI MATTE result or the CorridorKey key. Each keeps its own controls.
+
+1. Plate into the Source input; set a **Cache Folder** (one per node).
+2. **Frame Range** First / Last (set from the plate when it is connected; From Input sets it again).
+3. **Run CorridorKey** with the Viewer on this node: the plate is cached first (Status counts
+   the frames), then the whole range is keyed in the background; the key shows by itself
+   when it is done. **Reload Result** reads the Cache Folder again.
+4. **Hint** (optional): a rough Roto in the **CK Hint** input, first frame only or every
+   frame; Hint Quality 0.95 clean roto, 0.75 rough, 0.5 loose garbage matte.
+5. **Output**: premultiplied FG, straight FG, matte only, plate + alpha; Clip Black / White;
+   Key Starts At. Despill is baked in (run again after changing it).
+6. **Advanced**: GPU Memory (low VRAM), Window, CorridorKey Folder (only if it is not found:
+   it uses CORRIDORKEY_BACKEND, the CorridorKey Nuke plugin's settings, or
+   `%USERPROFILE%\CorridorKey2.0`).
+
+CorridorKey is not part of AI MATTE: install it separately; it is under its own license.
+
 ### Bake Tracking Cache
 
 Writes the finished matte of each frame to disk and then reuses it. A baked frame
@@ -146,7 +176,7 @@ To re-bake after changing objects or settings, untick Freeze, or delete the file
 
 ### User Guide tab
 
-The node has two tabs: **Controls** and **User Guide**. The User Guide tab explains
+The node has three tabs: **AI MATTE** (its controls), **CorridorKey** and **User Guide**. The User Guide tab explains
 every part of the interface and ends with the credits: *AI MATTE, created by
 PRUDHVI*.
 
@@ -156,7 +186,8 @@ Groups in the panel, top to bottom (all closed except Input Color):
 
 | Group | Control | Meaning |
 |---|---|---|
-| Inputs | Source / Mask Prompt / Refiner Direct | Mask Prompt: a rough mask whose shape picks the object. Refiner Direct: a mask sent straight to the edge refiner |
+| Inputs | Source / Mask Prompt / Refiner Direct / Detail Mask / CK Hint | Mask Prompt: a rough mask whose shape picks the object. Refiner Direct: a mask sent straight to the edge refiner. Detail Mask: only the details inside it are output. CK Hint: CorridorKey tab hint |
+| Node Output | AI MATTE / CorridorKey | What the node outputs (also on the CorridorKey tab) |
 | Input Color | Apply sRGB LUT | Auto (linear in Nuke/Fusion/Natron, display in Resolve), On, Off |
 | Display Mode | Display Mode | Matte Overlay (solid object colours over the picture), Alpha, Premultiplied RGBA, RGB + Alpha, Colour Mattes (RGB) |
 | Tracking Mode | Mode, Init Frame, Go to Init Frame | Locked / Dynamic / No Init Frame / Manual (see Tracking) |
@@ -182,7 +213,7 @@ Groups in the panel, top to bottom (all closed except Input Color):
 | | Feather, Mask Offset X / Y, Invert | Blur, move or flip the matte |
 | Edge Stabilization | Stabilize Edges Over Time, Strength, Motion Sensitivity | Less edge flicker (see Edge Stabilization) |
 | Memory and Undo | Tracked Mask RAM, Undo Steps, Undo, Redo | RAM for tracked mattes; undo history |
-| Help and Diagnostics | Version, Open Documentation, Open Logs Folder, Detailed Logging, Server Port, Test Connection | Version 2.2.0; this manual; `%USERPROFILE%\FreeAiMatte\logs` (plugin.log, server.log) |
+| Help and Diagnostics | Version, Open Documentation, Open Logs Folder, Detailed Logging, Server Port, Test Connection | Version 2.3.0; this manual; `%USERPROFILE%\FreeAiMatte\logs` (plugin.log, server.log) |
 | License | License text, Open License Folder | Models used and their licenses |
 
 ## Where files are

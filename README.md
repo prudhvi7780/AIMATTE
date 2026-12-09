@@ -4,7 +4,7 @@
 Draw a box around a person or object and AI MATTE makes a soft-edged matte with hair
 detail, tracked through the whole shot. Everything runs locally on your NVIDIA GPU.
 
-Created by **PRUDHVI** · Version **2.2.0** · [Changelog](CHANGELOG.md)
+Created by **PRUDHVI** · Version **2.3.0** · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -16,6 +16,10 @@ Created by **PRUDHVI** · Version **2.2.0** · [Changelog](CHANGELOG.md)
   with correction keys when the AI drifts.
 - **Hair and soft edges** - ViTMatte edge refiner at full resolution (up to 4096 px),
   trained on hair-rich images, or the optional **MatAnyone 2** video matting for people.
+- **Detail Mask** - connect a Roto: only the details inside it are matted and output.
+- **CorridorKey tab** - the CorridorKey 2.0 green / blue screen keyer in the same node, with
+  its own controls; Node Output switches between AI MATTE and CorridorKey (needs your own
+  CorridorKey 2.0 install).
 - **No edge flicker** - motion-following edge stabilization, on by default.
 - **Pre and Post Processing** - levels, binarize, remove sprinkles, fill holes, edge smooth,
   shrink/grow, guided filter, feather, offset, composite with the source alpha.
@@ -109,7 +113,7 @@ in the AI cannot crash them.
 
 ## Status
 
-Version 2.2.0 (SAM 3.1 tracking) is tested in **Nuke 15.2** and **Nuke 17.1** on
+Version 2.3.0 (SAM 3.1 tracking) is tested in **Nuke 15.2** and **Nuke 17.1** on
 Windows 10 with an **RTX 4090**. Not tested yet: DaVinci Resolve, other GPUs, SAM 3. Reports are welcome:
 open an issue with your GPU, host version and the log files from
 `%USERPROFILE%\FreeAiMatte\logs` (never attach client footage, passwords or tokens).

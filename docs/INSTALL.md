@@ -146,7 +146,7 @@ new enough driver.
 ### Step 2 - Download AI MATTE
 
 On the GitHub page click the green **Code** button > **Download ZIP** (or download
-`AIMATTE-2.2.0-win64.zip` from **Releases** on the right; both contain the same files).
+`AIMATTE-2.3.0-win64.zip` from **Releases** on the right; both contain the same files).
 Right-click the zip > **Extract All...** and extract it, for example to `C:\AIMATTE`.
 
 ```
@@ -207,7 +207,7 @@ uses SAM 2.1). `SETUP.bat -NoSam31` from a Command Prompt does the same.
      minutes"*. Wait a minute and click **Test Connection** again.
    - When it is ready the message starts with **"AI server on port 50551:"** and names the
      models in use.
-   - **Version** shows `2.2.0`.
+   - **Version** shows `2.3.0`.
 4. Open **Object Tools**, tick **Add Bbox Object**, and drag a box around a person in the
    Viewer. After a moment the matte appears (red tint = object 1).
 5. Play or scrub: the object is tracked through the shot.
