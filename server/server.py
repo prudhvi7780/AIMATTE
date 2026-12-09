@@ -713,9 +713,20 @@ class Models:
         erode = max(0, int(round(float(p.get("erode", 5)) * r)))
         dilate = max(0, int(round(float(p.get("dilate", 20)) * r)))
         trimap = self.make_trimap(rpre, erode, dilate, bool(p.get("preblur", False)))
-        if not (rpre > 0.5).any():
+        # Detail Mask input (a Roto around an area): only the details inside it are matted and output.
+        # Inside it the refiner solves every pixel from the image (the rough AI mask would fill the gaps
+        # between hair strands); outside it the normal trimap stays as context and the output is cut to 0.
+        dm = planes.get("detail")
+        dmr = None
+        if dm is not None:
+            dmr = dm.astype(np.float32) / 255.0
+            if dmr.shape != rpre.shape:
+                dmr = cv2.resize(dmr, (rpre.shape[1], rpre.shape[0]), interpolation=cv2.INTER_LINEAR)
+            trimap = np.where(dmr > 0.02, 128, trimap).astype(np.uint8)
+        has_obj = bool((rpre > 0.5).any())
+        if not has_obj and dmr is None:
             alpha = np.zeros(rpre.shape, np.float32)
-        elif self.use_ma2(p):
+        elif has_obj and self.use_ma2(p):
             # MatAnyone 2 makes the matte. The object SAM tracks keeps it in place: inside the trimap's
             # white it stays 1, and it fades out 3x Trimap Dilate outside the object (wider than the
             # band: its loose hair reaches further), so it cannot drift onto other people.
@@ -731,6 +742,8 @@ class Models:
             alpha = self.refine_trimap(rimg, trimap, self.matte_for(p))
         else:
             alpha = rpre.copy()
+        if dmr is not None:
+            alpha = alpha * dmr     # nothing outside the Detail Mask; its soft edge is kept
 
         # Post processing at the refine resolution.
         gr = float(p.get("guided_radius", 0)) * r
@@ -829,8 +842,10 @@ class Models:
             need = self._ma2_track(sess, f, small, p, visible, s)
             if need is not None:
                 return "need", need
+        # The mask inputs' pixels are part of the key: an edited Roto must not give a cached frame.
+        plane_sums = sorted((k, hashlib.sha1(np.ascontiguousarray(v).tobytes()).hexdigest()) for k, v in planes.items())
         fkey = hashlib.sha1(json.dumps([{k: p.get(k) for k in self.FINISH_KEYS}, sorted(visible),
-                                        sorted(planes)], sort_keys=True).encode()).hexdigest()
+                                        plane_sums], sort_keys=True).encode()).hexdigest()
         if p.get("step"):
             if p.get("stabilize") and sess.warm == f:   # the previous frame, asked for below
                 self._unstabilized(sess, f, img, small, planes, s, p, visible, fkey)

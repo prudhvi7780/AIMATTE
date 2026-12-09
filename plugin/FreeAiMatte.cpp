@@ -60,14 +60,15 @@
 #define PLUGIN_GROUPING   "AI"
 #define PLUGIN_IDENTIFIER "org.freeaimatte.FreeAiMatte"
 #define PLUGIN_VERSION_MAJOR 0
-#define PLUGIN_VERSION_MINOR 12
-#define PLUGIN_VERSION_LABEL "2.2.0"   // shown in Help and Diagnostics > Version
+#define PLUGIN_VERSION_MINOR 13
+#define PLUGIN_VERSION_LABEL "2.3.0"   // shown in Help and Diagnostics > Version
 #define SERVER_DIR_NAME   "FreeAiMatte"   // %USERPROFILE%\<this>\server\start_server.bat
 #define DEFAULT_PORT      50551
 // ---------------------------------------------------------------------------
 
 #define CLIP_MASK_PROMPT  "MaskPrompt"
 #define CLIP_DIRECT       "RefinerDirect"
+#define CLIP_DETAIL       "DetailMask"
 
 static OfxHost*               gHost     = nullptr;
 static OfxPropertySuiteV1*    gProp     = nullptr;
@@ -1355,7 +1356,7 @@ static void defineParams(OfxParamSetHandle ps) {
     p = defineParam(ps, kOfxParamTypeString, "guide06", "6. Display Mode and colours", nullptr, "grpGuide");
     guideText(p, "Matte Overlay - the picture tinted with each object's colour: 1 red, 2 blue, 3 green,\n    then yellow, magenta, cyan, orange, purple. The 4th value of Mask Overlay Color\n    (UI Appearance) sets the strength.\nAlpha - white matte on black.\nPremultiplied RGBA - picture x matte.\nRGB + Alpha - the picture with the matte in alpha.\nColour Mattes (RGB) - each object's matte in its colour. Up to three objects sit in\n    R, B and G, so a Shuffle pulls out one object.");
     p = defineParam(ps, kOfxParamTypeString, "guide07", "7. Refiners", nullptr, "grpGuide");
-    guideText(p, "Mask Output - HQ Refiner (soft edges: hair, motion blur) or Coarse Mask (hard, fast).\nRefine At - Full Resolution: the refiner reads the source pixels (best hair and detail).\n    Working Size: faster, softer detail on 4K footage.\nShow Trimap - white = sure object, grey = edge band the refiner solves, black = background.\nRefiner Model - ViTMatte Hair (default) keeps hair strands; Classic gives simpler edges.\n    MatAnyone 2 (optional, people): video matting that follows the shot from the Init Frame,\n    for steadier hair and motion blur. Non-commercial license.\nTrimap Erode / Dilate - how far the edge band reaches inside / outside the object.\n    The refiner only finds hair inside the band: raise Dilate for big hair and motion blur.\nTrimap Pre-Blur - smooths a jagged mask before the trimap is built.");
+    guideText(p, "Mask Output - HQ Refiner (soft edges: hair, motion blur) or Coarse Mask (hard, fast).\nRefine At - Full Resolution: the refiner reads the source pixels (best hair and detail).\n    Working Size: faster, softer detail on 4K footage.\nShow Trimap - white = sure object, grey = edge band the refiner solves, black = background.\nRefiner Model - ViTMatte Hair (default) keeps hair strands; Classic gives simpler edges.\n    MatAnyone 2 (optional, people): video matting that follows the shot from the Init Frame,\n    for steadier hair and motion blur. Non-commercial license.\nTrimap Erode / Dilate - how far the edge band reaches inside / outside the object.\n    The refiner only finds hair inside the band: raise Dilate for big hair and motion blur.\nTrimap Pre-Blur - smooths a jagged mask before the trimap is built.\nDetail Mask input - connect a Roto around an area (hair, a hand...): only the details inside\n    it are matted and output, black outside. With no object picked it works on that area alone.");
     p = defineParam(ps, kOfxParamTypeString, "guide08", "8. Tracking Options", nullptr, "grpGuide");
     guideText(p, "Tracking uses SAM 3.1: it finds objects again after they were fully hidden (RTX 30 series\n    or newer, 8 GB+; on older or 6 GB GPUs the server uses SAM 2.1 by itself).\nCrop Mode - Union: tight crops around the selected objects only; objects close together\n    share a crop (recommended). The dashed AI CROP outline shows what the AI reads.\n    Per Object: one crop each (objects far apart). Off: the whole frame.\nCrop Padding % - room around the objects. Raise it for fast motion.\nCrop Stabilize % - steadier crop.  Crop Aspect Limit - how long and thin the crop may be.\nEdge Padding - extra pixels around the crop.\nEnrich First Frame - start tracking from the refined matte (keeps thin parts).\nAuto Fit BBox to Mask - on tracked frames the box hugs the matte; off: it keeps the\n    size you drew. On the Init Frame the box always stays as you drew it.\nRe-assign Object on Drag - moving a box on the Init Frame clears its refine points.");
     p = defineParam(ps, kOfxParamTypeString, "guide09", "9. Edge Stabilization", nullptr, "grpGuide");
@@ -1602,6 +1603,8 @@ static OfxStatus describeInContext(OfxImageEffectHandle effect) {
                    "A rough mask (alpha): its shape tells the AI which object to matte.");
     defineMaskClip(effect, CLIP_DIRECT, "Refiner Direct",
                    "A mask (alpha) sent straight to the edge refiner, skipping object detection.");
+    defineMaskClip(effect, CLIP_DETAIL, "Detail Mask",
+                   "A Roto around an area (alpha): only the details inside it are matted and output.");
 
     gEffect->clipDefine(effect, kOfxImageEffectOutputClipName, &clip);
     gProp->propSetString(clip, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
@@ -1778,6 +1781,7 @@ static OfxStatus getFramesNeeded(OfxImageEffectHandle effect, OfxPropertySetHand
     gProp->propSetDoubleN(outArgs, "OfxImageClipPropFrameRange_" kOfxImageEffectSimpleSourceClipName, 2, range);
     gProp->propSetDoubleN(outArgs, "OfxImageClipPropFrameRange_" CLIP_MASK_PROMPT, 2, range);
     gProp->propSetDoubleN(outArgs, "OfxImageClipPropFrameRange_" CLIP_DIRECT, 2, here);
+    gProp->propSetDoubleN(outArgs, "OfxImageClipPropFrameRange_" CLIP_DETAIL, 2, here);
     return kOfxStatOK;
 }
 
@@ -1986,6 +1990,7 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
         };
         add(CLIP_MASK_PROMPT, "prompt");
         if (withDirect) add(CLIP_DIRECT, "direct");
+        add(CLIP_DETAIL, "detail");
         return names;
     };
 
@@ -2001,7 +2006,9 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
     const std::vector<uint8_t>* labels = nullptr;
     std::vector<float> frozen;
     const int ft = static_cast<int>(std::lround(t));
-    const bool doTrack = trackingMode != kTrackNone;
+    const bool doTrack = trackingMode != kTrackNone &&
+                         (!promptObjs.empty() || clipConnected(effect, CLIP_MASK_PROMPT) ||
+                          clipConnected(effect, CLIP_DIRECT) || !clipConnected(effect, CLIP_DETAIL));
     const bool wantLabels = display == kDispOverlay || display == kDispColour;
 
     // Bake Tracking Cache: a frame already on disk is used as it is (frozen); new frames are written.
