@@ -403,7 +403,56 @@ class Models:
         masks = proc.post_process_masks(out.pred_masks.float().cpu(), inputs["original_sizes"])[0]
         return masks[0, 0].float().numpy()
 
+    BOX_CUT_FRACTION = 0.12   # mask along this much of a box side = cut off by the box
+    BOX_GROW = 0.25           # a cut side moves out by this much of the box size (per try, 2 tries)
+
+    @staticmethod
+    def _box_cut_sides(mask: np.ndarray, box, w: int, h: int) -> str:
+        """Sides of the box ("l", "t", "r", "b") the mask runs along: the object went on past the box
+        (a side on the picture's border never counts)."""
+        x0, y0, x1, y1 = [int(round(v)) for v in box]
+        hard = mask > 0.5
+        sides = ""
+        span_y, span_x = slice(max(0, y0), min(h, y1)), slice(max(0, x0), min(w, x1))
+        checks = (("l", x0 > 2, hard[span_y, max(0, x0):x0 + 3].any(axis=1) if x0 > 2 else None),
+                  ("r", x1 < w - 3, hard[span_y, max(0, x1 - 3):x1].any(axis=1) if x1 < w - 3 else None),
+                  ("t", y0 > 2, hard[max(0, y0):y0 + 3, span_x].any(axis=0) if y0 > 2 else None),
+                  ("b", y1 < h - 3, hard[max(0, y1 - 3):y1, span_x].any(axis=0) if y1 < h - 3 else None))
+        for name, inside, line in checks:
+            if inside and line is not None and line.size and line.mean() > Models.BOX_CUT_FRACTION:
+                sides += name
+        return sides
+
     def mask_object(self, img: np.ndarray, box, points, detail: int = 0, iou_thr: float = 0.0) -> np.ndarray:
+        """One object from a box and/or click points. A box drawn tighter than the object would cut
+        the mask off in a straight line along its side (and tracking would carry that line through
+        the shot): such a side is moved out and the object segmented again, as long as the new mask
+        is the same object (it holds the old one and is not much larger)."""
+        m = self._mask_object_once(img, box, points, detail, iou_thr)
+        if box is None:
+            return m
+        h, w = img.shape[:2]
+        x0, y0, x1, y1 = [float(v) for v in box]
+        for _ in range(2):
+            cut = self._box_cut_sides(m, (x0, y0, x1, y1), w, h)
+            if not cut:
+                break
+            gx, gy = self.BOX_GROW * (x1 - x0), self.BOX_GROW * (y1 - y0)
+            x0 = max(0.0, x0 - gx) if "l" in cut else x0
+            x1 = min(float(w), x1 + gx) if "r" in cut else x1
+            y0 = max(0.0, y0 - gy) if "t" in cut else y0
+            y1 = min(float(h), y1 + gy) if "b" in cut else y1
+            m2 = self._mask_object_once(img, [x0, y0, x1, y1], points, detail, iou_thr)
+            old, new = m > 0.5, m2 > 0.5
+            if (old & new).sum() < 0.9 * old.sum() or new.sum() > 2.0 * old.sum():
+                break   # another object, or ran onto the background: keep the first mask
+            n, lab = cv2.connectedComponents(new.astype(np.uint8))
+            keep = np.unique(lab[old & new])
+            keep = keep[keep > 0]
+            m = np.where(np.isin(lab, keep), m2, 0.0).astype(np.float32)
+        return m
+
+    def _mask_object_once(self, img: np.ndarray, box, points, detail: int = 0, iou_thr: float = 0.0) -> np.ndarray:
         """One object from a box and/or click points (label 1 = include, 0 = exclude).
 
         detail: 0 = whole object, 1 = part, 2 = sub-part (picks among SAM's 3 candidate
@@ -468,6 +517,36 @@ class Models:
     REFINE_CONTEXT = 64     # with the 4th power of the tile side); + context pixels around each tile
     refine_tile = REFINE_TILE   # lowered for one retry after "GPU memory full"
 
+    HAIR_DENSITY = 0.3   # share of the edge band the first pass found soft = hair there
+
+    def _hair_pass(self, img, hardmask, trimap, alpha, erode, dilate, r, matte_id=None):
+        """Second refiner pass for hair. The AI's mask runs round the outside of loose hair, so with the
+        normal band the gaps between curls stay solid white and strands past the band are cut off.
+        Where the first pass found much soft edge (hair, not a clean edge), the band is made wider
+        (3x Trimap Erode inward, 2x Trimap Dilate outward) and that part is solved again."""
+        band = (trimap == 128).astype(np.float32)
+        if not band.any():
+            return alpha
+        soft = (band > 0) & (alpha > 0.04) & (alpha < 0.96)
+        sig = max(4.0, 25.0 * r)
+        bb = cv2.GaussianBlur(band, (0, 0), sig)
+        dens = cv2.GaussianBlur(soft.astype(np.float32), (0, 0), sig) / np.maximum(bb, 1e-3)
+        zone = ((dens > self.HAIR_DENSITY) & (bb > 0.05)).astype(np.uint8)
+        if not zone.any():
+            return alpha
+        e2, d2 = max(3 * erode, erode + 2), max(2 * dilate, dilate + 2)
+        disk = lambda k: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))
+        zone = cv2.dilate(zone, disk(d2)) > 0
+        hard = (hardmask > 0.5).astype(np.uint8)
+        wide = (cv2.dilate(hard, disk(d2)) > 0) & (cv2.erode(hard, disk(e2)) == 0)
+        grow = zone & wide & (trimap != 128)
+        if not grow.any():
+            return alpha
+        tri2 = trimap.copy()
+        tri2[grow] = 128
+        a2 = self.refine_trimap(img, tri2, matte_id)
+        return np.where(zone, a2, alpha).astype(np.float32)
+
     @staticmethod
     def make_trimap(mask: np.ndarray, erode: int, dilate: int, preblur: bool) -> np.ndarray:
         m = mask.astype(np.float32)
@@ -497,25 +576,54 @@ class Models:
         if len(ys) == 0:
             return alpha
         h, w = trimap.shape
-        ctx = min(self.REFINE_CONTEXT, self.refine_tile // 8)
-        step = self.refine_tile - 2 * ctx
-        for cy in range(ys.min(), ys.max() + 1, step):
-            for cx in range(xs.min(), xs.max() + 1, step):
-                cy1, cx1 = min(cy + step, h), min(cx + step, w)
-                core = unknown[cy:cy1, cx:cx1]
-                if not core.any():
+        # Tiles overlap by a quarter and are blended with ramps, so where two tiles solved the edge a
+        # little differently there is no seam (a straight line that is not in the picture).
+        tile = self.refine_tile
+        ov = max(32, tile // 4)
+        step = tile - ov
+        ramp = ov / 2.0
+        acc = np.zeros((h, w), np.float32)
+        wsum = np.zeros((h, w), np.float32)
+
+        def starts(lo, hi, size):
+            if hi - lo <= tile or size <= tile:
+                return [max(0, min(lo - (tile - (hi - lo)) // 2, size - tile))]
+            out = list(range(max(0, lo - ov // 2), hi, step))
+            return [max(0, min(v, size - tile)) for v in out]
+
+        for ty0 in sorted(set(starts(int(ys.min()), int(ys.max()) + 1, h))):
+            for tx0 in sorted(set(starts(int(xs.min()), int(xs.max()) + 1, w))):
+                ty1, tx1 = min(h, ty0 + tile), min(w, tx0 + tile)
+                if not unknown[ty0:ty1, tx0:tx1].any():
                     continue
-                ty0, tx0 = max(0, cy - ctx), max(0, cx - ctx)
-                ty1, tx1 = min(h, cy1 + ctx), min(w, cx1 + ctx)
-                inputs = proc(images=Image.fromarray(np.ascontiguousarray(img[ty0:ty1, tx0:tx1])),
-                              trimaps=Image.fromarray(np.ascontiguousarray(trimap[ty0:ty1, tx0:tx1])),
+                th, tw = ty1 - ty0, tx1 - tx0
+                # Mirror the picture to a multiple of 32 (the model's padding would be black).
+                ph, pw = (-th) % 32, (-tw) % 32
+                ti = cv2.copyMakeBorder(np.ascontiguousarray(img[ty0:ty1, tx0:tx1]), 0, ph, 0, pw, cv2.BORDER_REFLECT_101)
+                tt = cv2.copyMakeBorder(np.ascontiguousarray(trimap[ty0:ty1, tx0:tx1]), 0, ph, 0, pw, cv2.BORDER_REFLECT_101)
+                inputs = proc(images=Image.fromarray(ti), trimaps=Image.fromarray(tt),
                               return_tensors="pt").to(self.device)
                 with torch.inference_mode(), self._autocast():
                     a = model(**inputs).alphas
-                a = a[0, 0, :ty1 - ty0, :tx1 - tx0].float().cpu().numpy()
-                a_core = a[cy - ty0:cy1 - ty0, cx - tx0:cx1 - tx0]
-                region = alpha[cy:cy1, cx:cx1]
-                region[core] = a_core[core]
+                a = a[0, 0, :th, :tw].float().cpu().numpy()
+                # Weight: rises from a tile's inner sides (never from the picture's border).
+                wy = np.ones(th, np.float32)
+                wx = np.ones(tw, np.float32)
+                d = np.arange(th, dtype=np.float32)
+                if ty0 > 0:
+                    wy = np.minimum(wy, (d + 1) / ramp)
+                if ty1 < h:
+                    wy = np.minimum(wy, (th - d) / ramp)
+                d = np.arange(tw, dtype=np.float32)
+                if tx0 > 0:
+                    wx = np.minimum(wx, (d + 1) / ramp)
+                if tx1 < w:
+                    wx = np.minimum(wx, (tw - d) / ramp)
+                wt = np.clip(wy, 1e-3, 1.0)[:, None] * np.clip(wx, 1e-3, 1.0)[None, :]
+                acc[ty0:ty1, tx0:tx1] += a * wt
+                wsum[ty0:ty1, tx0:tx1] += wt
+        solved = unknown & (wsum > 0)
+        alpha[solved] = acc[solved] / wsum[solved]
         return np.clip(alpha, 0.0, 1.0)
 
     # ---------------------------------------------------------------- multi-object scenes
@@ -638,6 +746,22 @@ class Models:
         return out
 
     @staticmethod
+    def _snap_to_border(m: np.ndarray) -> np.ndarray:
+        """The AI's mask often stops a few pixels short of the picture's border where the object goes
+        on out of frame; the refiner then saw an edge there and drew a soft line along the border.
+        A mask within 0.6% of the frame size of a border is carried out to it."""
+        h, w = m.shape
+        k = max(2, int(round(0.006 * max(h, w))))
+        if h <= 2 * k + 2 or w <= 2 * k + 2 or not (m > 0.5).any():
+            return m
+        m = m.copy()
+        m[:k] = np.maximum(m[:k], m[k][None, :])
+        m[h - k:] = np.maximum(m[h - k:], m[h - k - 1][None, :])
+        m[:, :k] = np.maximum(m[:, :k], m[:, k][:, None])
+        m[:, w - k:] = np.maximum(m[:, w - k:], m[:, w - k - 1][:, None])
+        return m
+
+    @staticmethod
     def _premask(coarse, p, s):
         """Pre Processing of the rough mask (working size): binarize, remove specks, fill holes,
         smooth the outline, shrink / grow. Areas and lengths arrive in source pixels."""
@@ -700,7 +824,7 @@ class Models:
         md = planes.get("direct")
         if md is not None:
             coarse = np.maximum(coarse, md.astype(np.float32) / 255.0)
-        pre = self._premask(coarse, p, s)
+        pre = self._snap_to_border(self._premask(coarse, p, s))
 
         rmax = float(p.get("refine_size", 0) or 0)
         r = max(s, min(1.0, rmax / max(H, W))) if rmax > 0 else s
@@ -740,6 +864,8 @@ class Models:
             alpha = np.where(trimap == 255, 1.0, a2 * keep).astype(np.float32)
         elif p.get("refine", True):
             alpha = self.refine_trimap(rimg, trimap, self.matte_for(p))
+            if dmr is None and has_obj and p.get("hair_pass", True):
+                alpha = self._hair_pass(rimg, rpre, trimap, alpha, erode, dilate, r, self.matte_for(p))
         else:
             alpha = rpre.copy()
         if dmr is not None:
@@ -1023,8 +1149,12 @@ class Models:
         kx, ky = W / tw, H / th
         fx = cv2.resize((mx + 0.5) * kx - 0.5, (W, H), interpolation=cv2.INTER_LINEAR)
         fy = cv2.resize((my + 0.5) * ky - 0.5, (W, H), interpolation=cv2.INTER_LINEAR)
-        moved = cv2.remap(prev_alpha, fx, fy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        moved = cv2.remap(prev_alpha, fx, fy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         w = (0.85 * strength) * cv2.resize(conf, (W, H), interpolation=cv2.INTER_LINEAR)
+        # Where the motion points outside the picture there is no previous matte: keep the current one
+        # (blending with black there drew lines along the frame's border).
+        inside = (fx >= 0) & (fx <= W - 1) & (fy >= 0) & (fy <= H - 1)
+        w = np.where(inside, w, 0.0)
         return np.ascontiguousarray(cur * (1.0 - w) + moved * w, dtype=np.float32)
 
     def _ma2_track(self, sess, f, small, p, visible, s):

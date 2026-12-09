@@ -8,6 +8,18 @@
   with ViTMatte and MatAnyone 2, with or without tracking; with no object picked it mattes
   that area on its own. An edited Roto is never served from the tracking cache.
 - The Controls tab is now named **AI MATTE** (same controls).
+- **Hair detail**: a second edge pass where the first one finds hair. There the edge band is
+  made wider (3x Trimap Erode inside, 2x Trimap Dilate outside) and solved again, so the gaps
+  between curls open up and loose strands past the AI mask are kept instead of cut off.
+  The edge refiner takes about twice as long on hairy shots.
+- **No more lines that are not in the picture**:
+  - the edge refiner's tiles now overlap and blend (no straight seams between tiles), and the
+    picture's edges are mirrored, not padded with black;
+  - Edge Stabilize no longer blends in black where the motion comes from outside the frame
+    (grey lines along the frame's border);
+  - a mask that stops a few pixels short of the frame's border is carried out to it;
+  - a box drawn tighter than the object no longer cuts the mask off in a straight line: the
+    cut side is moved out and the object found again.
 
 ## 2.2.0 - MatAnyone 2 refiner (optional)
 
