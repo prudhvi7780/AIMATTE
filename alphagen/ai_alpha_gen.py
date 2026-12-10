@@ -1,8 +1,9 @@
 """AI ALPHA GEN for Nuke.
 
 Creates an "AI ALPHA GEN" group node. Press "Generate Alpha": the plate is rendered to a cache folder,
-the LTX-2.5 Alpha-Gen IC-LoRA runs in the background through a headless ComfyUI (the user's own
-ComfyUI install with ComfyUI-LTXVideo and the LTX-2.5 models), and the matte is read back into the node.
+the LTX-2.5 Alpha-Gen IC-LoRA runs in one background process that uses the code and models of the user's
+ComfyUI install as a library (no ComfyUI server, window or port) and exits when the matte is done, and the
+matte is read back into the node. GPU memory is capped (8 GB by default); the rest streams from system RAM.
 
 The model needs no prompt and no mask: it decides on its own what the foreground is. It works on
 whole clips (windows of up to 145 frames, at most 1920x1088); longer shots are cut into overlapping
@@ -21,20 +22,19 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 
 import nuke
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(PLUGIN_DIR, "ai_alpha_gen_config.json")
 ENGINE = os.path.join(PLUGIN_DIR, "alphagen_engine.py")
-PORT = 8199
 
 QUALITY = ["1024 (fast)", "1536", "1920 (most detail)"]
 QUALITY_PX = [1024, 1536, 1920]
-AUTO_WINDOW = [81, 41, 41]   # frames per window that fit a 24 GB GPU at each quality (tested on an RTX 4090)
+AUTO_WINDOW = [81, 41, 41]   # frames per window at each quality (tested on an RTX 4090 capped to 8 GB)
+GPU_GB_DEFAULT = 8
 OUTPUTS = ["plate + alpha", "premultiplied", "matte only"]
 MODEL_COLOURS = ["viewer look (recommended)", "sRGB texture (no tone map)"]
 MODEL_ROLES = ["color_picking", "matte_paint"]
@@ -49,15 +49,18 @@ smoke, glass...). To choose ONE object, use AI MATTE instead.<br><br>
 One folder per node. <b>Required</b>.<br><br>
 <b>3. Frame range</b> - <i>from input</i> or the Viewer's <i>in/out</i>, then<br>
 press <b>Generate Alpha</b> and watch the progress bar.<br>
-The first run loads about 65 GB of models from disk (a few minutes).<br><br>
-<b>4. Quality</b> - the size the model works at. On an RTX 4090, 74 frames take<br>
-about 3 min at 1024, 6 min at 1536 and 7 min at 1920 (with model loading).<br>
+The very first run also encodes the empty prompt once (saved for later runs).<br><br>
+<b>4. Quality</b> - the size the model works at. On an RTX 4090 limited to 8 GB,<br>
+74 frames take about 3 min at 1024 and 8 min at 1920.<br>
 <i>window</i>: frames the model sees at once (0 = automatic: 81 at 1024, 41 at<br>
 1536 / 1920). Longer shots are cut into windows that overlap by <i>overlap</i><br>
 frames and are blended, with no jump at the joins.<br><br>
+<i>GPU memory</i>: the most GPU memory it may use (8 GB default). What doesn't fit<br>
+stays in RAM (40-47 GB used) and is copied in when needed: less = slower.<br>
+Nothing keeps running when the matte is done: no ComfyUI server, no window.<br><br>
 <b>5. Output</b> - changes instantly, no re-run: plate + alpha, premultiplied,<br>
 or matte only. <i>clip black / white</i> clean the matte live.<br><br>
-Needs ComfyUI with ComfyUI-LTXVideo and the LTX-2.5 files (distilled transformer,<br>
+Needs ComfyUI with ComfyUI-LTXVideo, about 48 GB of free RAM and the LTX-2.5 files (distilled transformer,<br>
 Gemma 4 12B text encoder, video + audio VAE) and<br>
 ltx-2.5-22b-ic-lora-alpha-gen-0.9.safetensors in models/loras.<br>
 Set the ComfyUI folder with Nodes &gt; CorridorKey &gt; AI ALPHA GEN: set ComfyUI folder.<br><br>
@@ -110,34 +113,6 @@ def choose_comfyui():
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=1)
     nuke.message("AI ALPHA GEN will use:\n" + cfg["comfyui"])
-
-
-def _comfy_call(path, data=None):
-    body = None if data is None else json.dumps(data).encode()
-    r = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", body, {"Content-Type": "application/json"})
-    with urllib.request.urlopen(r, timeout=5) as f:
-        return f.read()
-
-
-def free_gpu():
-    """Unload the LTX models from GPU memory (the headless ComfyUI keeps running)."""
-    try:
-        _comfy_call("/free", {"unload_models": True, "free_memory": True})
-        nuke.message("AI ALPHA GEN: models unloaded from GPU memory.")
-    except Exception:
-        nuke.message("AI ALPHA GEN's ComfyUI is not running - nothing to unload.")
-
-
-def stop_engine():
-    """Stop the headless ComfyUI that AI ALPHA GEN started (only the one on its own port)."""
-    if sys.platform != "win32":
-        return
-    ps = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'python.exe' -and "
-          "$_.CommandLine -like '*ComfyUI*main.py*--port " + str(PORT) + "*' } | "
-          "ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }")
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
-    nuke.message("AI ALPHA GEN: ComfyUI stopped." if out else "AI ALPHA GEN's ComfyUI was not running.")
 
 
 # --------------------------------------------------------------------------
@@ -252,7 +227,7 @@ def create():
     k = _knob(g, nuke.Int_Knob("win_frames", "window"))
     k.setValue(0)
     k.setTooltip("Frames the model sees at once (8n+1, max 145). 0 = automatic: 81 at 1024, 41 at 1536 and "
-                 "1920 (what fits a 24 GB GPU). More frames = steadier matte but much more memory and time.")
+                 "1920. More frames = steadier matte but more memory and time.")
     k = _knob(g, nuke.Int_Knob("overlap", "overlap"))
     k.setValue(16)
     k.clearFlag(nuke.STARTLINE)
@@ -262,10 +237,12 @@ def create():
     k = _knob(g, nuke.Enumeration_Knob("model_colour", "model colour", MODEL_COLOURS))
     k.setTooltip("What the model sees. 'viewer look' = your plate through the OCIO color_picking role "
                  "(the display look the model was trained on).")
-    k = _knob(g, nuke.Boolean_Knob("keep_loaded", "keep models in GPU memory"))
+    k = _knob(g, nuke.Int_Knob("gpu_gb", "GPU memory (GB)"))
+    k.setValue(GPU_GB_DEFAULT)
     k.setFlag(nuke.STARTLINE)
-    k.setTooltip("Off (default): the models leave the GPU when the matte is done, so Nuke and AI MATTE get it "
-                 "back. On: the next Generate starts faster.")
+    k.setTooltip("Most GPU memory AI ALPHA GEN may use (default 8). The parts of the model that don't fit stay "
+                 "in system RAM and are copied to the GPU when needed: less = slower, more = faster. "
+                 "Nothing stays on the GPU after the matte is done.")
 
     _knob(g, nuke.Text_Knob("div_out", "output"))
     _knob(g, nuke.Enumeration_Knob("output", "output", OUTPUTS))
@@ -501,7 +478,7 @@ def prepare(node):
     rd = _inner(node, "Read_matte")
     if rd is not None:
         rd["file"].setValue("")
-    for sub in ("plate", "out", "tmp"):
+    for sub in ("plate", "out"):
         _clean_dir(os.path.join(cache, sub))
     colour = int(node["model_colour"].getValue())
     _inner(node, "To_model")["out_colorspace"].setValue(MODEL_ROLES[colour])
@@ -527,17 +504,34 @@ def prepare(node):
     cmd = [py, "-I", "-u", ENGINE,
            "--input", os.path.join(cache, "plate"),
            "--output", os.path.join(cache, "out"),
-           "--tmp", os.path.join(cache, "tmp"),
            "--comfy-root", comfy_root(),
-           "--port", str(PORT),
+           "--vram-gb", str(max(4, int(node["gpu_gb"].value()))),
            "--res", str(QUALITY_PX[int(node["quality"].getValue())]),
            "--window", str(int(node["win_frames"].value()) or AUTO_WINDOW[int(node["quality"].getValue())]),
            "--overlap", str(int(node["overlap"].value())),
            "--fps", str(nuke.root()["fps"].value()),
            "--seed", str(int(node["seed"].value()))]
-    if node["keep_loaded"].value():
-        cmd.append("--keep-loaded")
     return cmd, cache, first, last - first + 1
+
+
+def _spawn(cmd, **kw):
+    """Start the engine. Nuke sets its install folder as the process DLL directory (SetDllDirectory) and
+    child processes inherit it: in Nuke 15 a DLL there stops PyTorch from loading. Clear it just for the
+    start of the engine, then put Nuke's back."""
+    if sys.platform != "win32":
+        return subprocess.Popen(cmd, **kw)
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.SetDllDirectoryW.argtypes = [wintypes.LPCWSTR]
+    buf = ctypes.create_unicode_buffer(32768)
+    had = k32.GetDllDirectoryW(32768, buf) > 0
+    k32.SetDllDirectoryW(None)
+    try:
+        return subprocess.Popen(cmd, **kw)
+    finally:
+        if had:
+            k32.SetDllDirectoryW(buf.value)
 
 
 def _env():
@@ -577,7 +571,7 @@ class _Job:
         nuke.executeInMainThread(apply, (text,))
 
     def start(self):
-        self.proc = subprocess.Popen(
+        self.proc = _spawn(
             self.cmd, cwd=PLUGIN_DIR, env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -587,24 +581,20 @@ class _Job:
 
     def cancel(self):
         self.cancelled = True
-        try:
-            _comfy_call("/interrupt", {})          # stop the window ComfyUI is working on
-        except Exception:
-            pass
         if self.proc and self.proc.poll() is None:
             self.proc.kill()
 
     def _watch(self):
         task = nuke.ProgressTask(f"AI ALPHA GEN  {self.node_name}")
         tail, lines_q = [], []
-        n_win, cur_win, frames_done = 1, 0, 0
+        n_win, cur_win, frames_done, step = 1, 0, 0, 0
 
         def reader():
             for line in self.proc.stdout:
                 lines_q.append(line)
         rt = threading.Thread(target=reader, daemon=True)
         rt.start()
-        task.setMessage("loading the LTX-2.5 models...")
+        task.setMessage("loading ComfyUI code and the LTX-2.5 models...")
         with open(self.log_path, "w", encoding="utf-8") as log:
             log.write(" ".join(f'"{c}"' if " " in c else c for c in self.cmd) + "\n\n")
             while True:
@@ -619,16 +609,20 @@ class _Job:
                         tail = (tail + [s])[-25:]
                     m = re.search(r"window (\d+)/(\d+)", s)
                     if m:
-                        cur_win, n_win = int(m.group(1)), int(m.group(2))
+                        cur_win, n_win, step = int(m.group(1)), int(m.group(2)), 0
                         task.setMessage(f"window {cur_win}/{n_win}")
                         self._set_status(f"AI ALPHA GEN: window {cur_win}/{n_win}")
                     m = re.search(r"frames (\d+)/(\d+)", s)
                     if m:
                         frames_done = int(m.group(1))
-                    if s.startswith("starting ComfyUI"):
-                        task.setMessage("starting ComfyUI...")
-                        self._set_status("AI ALPHA GEN: starting ComfyUI...")
-                pct = 3 + 95 * (max(0, cur_win - 1) + (0.5 if cur_win else 0)) / max(1, n_win)
+                    m = re.match(r"step (\d+)/8", s)
+                    if m:
+                        step = int(m.group(1))
+                        task.setMessage(f"window {cur_win}/{n_win}  step {step}/8")
+                    if s.startswith("first run"):
+                        task.setMessage("first run: encoding the empty prompt once...")
+                        self._set_status("AI ALPHA GEN: first run, encoding the empty prompt once...")
+                pct = 3 + 95 * (max(0, cur_win - 1) + (0.9 * step / 8.0 if cur_win else 0)) / max(1, n_win)
                 pct = max(pct, 3 + 95 * frames_done / max(1, self.n_frames))
                 task.setProgress(int(min(99, pct)))
                 if self.proc.poll() is not None and not rt.is_alive() and not lines_q:

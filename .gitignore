@@ -7,3 +7,5 @@ build/**/*.ofx
 *.ofx.old*
 *.log
 *.zip
+alphagen/empty_prompt_ltx25.pt
+alphagen/ai_alpha_gen_config.json
