@@ -2,6 +2,12 @@
 
 ## 2.3.0 - Detail Mask input
 
+- **AI ALPHA GEN** (new, separate node, Nodes > CorridorKey): a whole-shot alpha from the
+  LTX-2.5 Alpha-Gen IC-LoRA, run through your own ComfyUI in the background. No prompt and no
+  mask: it finds the foreground itself. Generate Alpha renders the plate to a cache folder, the
+  model works in overlapping windows that are blended (no jump at the joins), and the 16-bit
+  matte comes back into the node: plate + alpha, premultiplied or matte only. Quality 1024 /
+  1536 / 1920 (about 3 / 6 / 7 min for 74 frames of 2K on an RTX 4090). See alphagen/README.md.
 - **Detail Mask input** (new): connect a Roto around an area (hair, a hand...) and only the
   details inside it are matted and output, black outside. Inside it the edge refiner solves
   every pixel from the picture, so hair strands come out instead of the rough AI mask. Works
